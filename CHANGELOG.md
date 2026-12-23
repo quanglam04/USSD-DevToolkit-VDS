@@ -1,5 +1,8 @@
 # Lịch sử phiên bản
 
+## 0.10.1 – 23/12/2026
+- Sửa lỗi **So sánh** giữa nhiều tab: tab mở từ trước có thể ghi đè mất ô Nguồn vừa chụp ở tab khác. Giờ hai ô luôn được đọc lại trước khi chụp / xoá / đổi chỗ / đối chiếu, và tab này chụp thì tab kia cập nhật ngay, không cần F5.
+
 ## 0.10.0 – 23/12/2026
 - Thêm **So sánh kịch bản** (nút **So sánh**): hai ô **Nguồn** / **Đích**, bấm để chụp kịch bản đang mở, đủ hai ô thì **Đối chiếu**.
   - Báo node **sửa** (so từng dòng nội dung và các thuộc tính), **thêm**, **xoá**; cạnh **đổi nhãn**, **đổi đích**, thêm, xoá.
