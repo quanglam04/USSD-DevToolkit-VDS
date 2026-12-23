@@ -1,5 +1,13 @@
 # Lịch sử phiên bản
 
+## 0.11.0 – 23/12/2026
+- **So sánh: đổi chiều đọc kết quả** theo đúng luồng đồng bộ staging → sandbox → UAT → prod. **Nguồn** là bản mới, chuẩn để làm theo; **Đích** là bản cần cập nhật. Kết quả cho biết Đích cần sửa gì để giống Nguồn:
+  - Dòng **−** (đỏ) là nội dung đang có ở Đích, dòng **+** (xanh) là nội dung của Nguồn cần đưa sang Đích.
+  - Mục **Cần thêm vào Đích** (có ở Nguồn, thiếu ở Đích), **Cần xoá khỏi Đích** (có ở Đích, không có ở Nguồn); cạnh ghi rõ nhãn / điểm trỏ tới ở Đích và ở Nguồn.
+  - Tô lên graph được cả khi đang mở bản Đích lẫn bản Nguồn; node chỉ có ở bản kia vẽ nét đứt ở vị trí của nó. So trước/sau trong cùng một kịch bản thì graph đang mở được coi là lần chụp sau cùng.
+  - Báo cáo copy ghi "Đích cần cập nhật theo Nguồn".
+- Header panel hiện **số version** cạnh tên app (đọc từ `manifest.json`), tiện kiểm tra đồng nghiệp đang dùng bản nào.
+
 ## 0.10.1 – 23/12/2026
 - Sửa lỗi **So sánh** giữa nhiều tab: tab mở từ trước có thể ghi đè mất ô Nguồn vừa chụp ở tab khác. Giờ hai ô luôn được đọc lại trước khi chụp / xoá / đổi chỗ / đối chiếu, và tab này chụp thì tab kia cập nhật ngay, không cần F5.
 

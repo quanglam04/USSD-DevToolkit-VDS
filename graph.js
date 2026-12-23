@@ -180,7 +180,9 @@
 
   // ---------- So sánh: vẽ thay đổi lên graph ----------
   const DIFF_COLOR = { added: '#16a34a', changed: '#d97706', removed: '#dc2626', edge: '#7c3aed' };
-  const DIFF_LABEL = { added: 'Thêm', changed: 'Sửa', removed: 'Đã xoá', edge: 'Sửa cạnh' };
+  const DIFF_LABEL = { added: 'Thêm', changed: 'Sửa', removed: 'Xoá', edge: 'Sửa cạnh' };
+  const GHOST_FILL = { added: 'rgba(220,252,231,.9)', removed: 'rgba(254,226,226,.9)', changed: 'rgba(254,243,199,.9)' };
+  const GHOST_TEXT = { added: '#14532d', removed: '#7f1d1d', changed: '#78350f' };
 
   function viewRect(b) {
     const d = S.d;
@@ -192,7 +194,7 @@
   function itemBounds(it) {
     const d = S.d;
     const go = window.go;
-    if (it.kind === 'removed') {
+    if (it.ghost) {
       const [x, y] = String(it.loc || '0 0').split(/\s+/).map(Number);
       const [w, h] = String(it.size || '160 60').split(/\s+/).map(Number);
       if (![x, y].every(Number.isFinite)) return null;
@@ -249,10 +251,11 @@
       if (!b || !b.isReal()) return;
       const r = viewRect(b);
       const pad = 4, x = r.x - pad, y = r.y - pad, ww = r.w + pad * 2, hh = r.h + pad * 2;
-      if (it.kind !== 'removed') holes += `M${x} ${y}h${ww}v${hh}h${-ww}Z`;
-      if (it.kind === 'removed') {
-        marks += `<rect x="${x}" y="${y}" width="${ww}" height="${hh}" rx="6" fill="rgba(254,226,226,.85)" stroke="${color}" stroke-width="${cur ? 4 : 3}" stroke-dasharray="8 5"/>` +
-          `<foreignObject x="${x + 6}" y="${y + 4}" width="${Math.max(0, ww - 12)}" height="${Math.max(0, hh - 8)}"><div xmlns="http://www.w3.org/1999/xhtml" style="font:${Math.max(9, 12 * S.d.scale)}px system-ui,sans-serif;color:#7f1d1d;white-space:pre-wrap;overflow:hidden;height:100%;text-decoration:line-through">${escXml('ID: ' + it.key + '\n' + (it.text || ''))}</div></foreignObject>`;
+      if (!it.ghost) holes += `M${x} ${y}h${ww}v${hh}h${-ww}Z`;
+      if (it.ghost) {
+        // Node chỉ có ở bản kia: vẽ "bóng ma" nét đứt ở vị trí của nó
+        marks += `<rect x="${x}" y="${y}" width="${ww}" height="${hh}" rx="6" fill="${GHOST_FILL[it.kind] || GHOST_FILL.removed}" stroke="${color}" stroke-width="${cur ? 4 : 3}" stroke-dasharray="8 5"/>` +
+          `<foreignObject x="${x + 6}" y="${y + 4}" width="${Math.max(0, ww - 12)}" height="${Math.max(0, hh - 8)}"><div xmlns="http://www.w3.org/1999/xhtml" style="font:${Math.max(9, 12 * S.d.scale)}px system-ui,sans-serif;color:${GHOST_TEXT[it.kind] || GHOST_TEXT.removed};white-space:pre-wrap;overflow:hidden;height:100%;${it.kind === 'removed' ? 'text-decoration:line-through' : ''}">${escXml('ID: ' + it.key + '\n' + (it.text || ''))}</div></foreignObject>`;
       } else {
         marks += `<rect x="${x}" y="${y}" width="${ww}" height="${hh}" rx="6" fill="none" stroke="${color}" stroke-width="${cur ? 6 : 4}"/>`;
       }
