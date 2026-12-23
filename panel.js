@@ -1,0 +1,1349 @@
+// USSD DevToolkit – panel chạy trên trang CMS (content script).
+// Bấm Emulator như người dùng, nghe màn hình trả về qua WebSocket (hook.js), so với mong đợi.
+(() => {
+  if (window.__ussdAutoTestPanel) return;
+  window.__ussdAutoTestPanel = true;
+
+  const K_CASES = 'ussdAutoTest.cases';
+  const K_VARS = 'ussdAutoTest.vars';
+  const K_SETTINGS = 'ussdAutoTest.settings';
+  const RESP_TIMEOUT_MS = 30000;
+  const KEY_DELAY_MS = 40;
+  const GLOBAL_BAD = ['System is under maintenance', 'Timeout Error', 'Muda umekwisha'];
+  const HOST = location.host;
+
+  // ---------- Lưu trữ: bộ nhớ extension + localStorage của trang (dự phòng khi Firefox gỡ add-on tạm) ----------
+  const store = {
+    async get(key, fallback) {
+      let v;
+      try { v = (await chrome.storage.local.get(key))[key]; } catch (e) { /* */ }
+      if (v === undefined) {
+        try { const raw = localStorage.getItem(key); if (raw) v = JSON.parse(raw); } catch (e) { /* */ }
+      }
+      return v === undefined ? fallback : v;
+    },
+    async set(key, value) {
+      try { await chrome.storage.local.set({ [key]: value }); } catch (e) { /* */ }
+      try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) { /* */ }
+    },
+  };
+
+  // ---------- Nghe WebSocket (dữ liệu do hook.js gửi sang) ----------
+  const screenListeners = new Set();
+  let wsFrames = 0;
+  window.addEventListener('message', (ev) => {
+    const d = ev.data;
+    if (ev.source === window && d && d.__ussdAutoTestRaw) { wsFrames++; return; }
+    if (ev.source !== window || !d || !d.__ussdAutoTest) return;
+    if (d.dir === 'in' && d.frame.command === 'MESSAGE') {
+      let obj = null;
+      try { obj = JSON.parse(d.frame.body.replace(/\0+$/, '')); } catch (e) { return; }
+      if (obj && typeof obj.ussd_string === 'string') {
+        for (const fn of [...screenListeners]) fn({ text: obj.ussd_string, raw: obj, t: d.t });
+      }
+    }
+  });
+
+  // Các lần chờ đang treo, để nút Dừng huỷ được ngay
+  const pendingWaits = new Set();
+  const ABORTED = { aborted: true };
+
+  // Chờ màn hình mới: ưu tiên message WebSocket; dự phòng theo dõi khung màn hình của Emulator đổi chữ
+  function waitScreen(timeoutMs, screenEl) {
+    return new Promise((resolve) => {
+      const before = screenEl ? screenEl.value : null;
+      let poll = null;
+      const done = (v) => {
+        clearTimeout(timer); clearInterval(poll);
+        screenListeners.delete(fn); pendingWaits.delete(cancel); resolve(v);
+      };
+      const timer = setTimeout(() => done(null), timeoutMs);
+      function fn(s) { done(s); }
+      function cancel() { done(ABORTED); }
+      screenListeners.add(fn);
+      pendingWaits.add(cancel);
+      if (screenEl) {
+        poll = setInterval(() => {
+          const v = screenEl.value;
+          if (v && v !== before) setTimeout(() => done({ text: screenEl.value, source: 'dom' }), 150);
+        }, 150);
+      }
+    });
+  }
+
+  function cancelAllWaits() {
+    for (const c of [...pendingWaits]) c();
+  }
+
+  // ---------- Tìm Emulator trên trang ----------
+  const visible = (el) => !!(el && (el.offsetWidth || el.offsetHeight || el.getClientRects().length));
+  const textOf = (el) => (el.innerText || el.textContent || '').trim();
+
+  function findLeafByText(root, text) {
+    const all = [...root.querySelectorAll('button, [role="button"], a, div, span, td, li')];
+    const hits = all.filter((el) => visible(el) && textOf(el) === text);
+    const leaf = hits.filter((el) => !hits.some((o) => o !== el && el.contains(o)));
+    return leaf.find((el) => el.tagName === 'BUTTON') || leaf[0] || null;
+  }
+
+  function emulator() {
+    const send = findLeafByText(document, 'Send');
+    if (!send) return null;
+    let root = send.parentElement;
+    while (root && !(/New Session/.test(textOf(root)) && root.querySelector('textarea') && root.querySelectorAll('input').length >= 2)) {
+      root = root.parentElement;
+    }
+    if (!root) return null;
+    const inputs = [...root.querySelectorAll('input')].filter(visible);
+    return {
+      root,
+      send,
+      newSession: findLeafByText(root, 'New Session'),
+      msisdn: inputs[0] || null,
+      transId: inputs[1] || null,
+      dial: inputs.length >= 3 ? inputs[inputs.length - 1] : null,
+      screen: [...root.querySelectorAll('textarea')].find(visible) || null,
+    };
+  }
+
+  function setValue(el, v) {
+    const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, v);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  let lastSentAt = 0;
+  async function typeAndSend(emu, input) {
+    if (!emu.dial) throw new Error('Không tìm thấy ô nhập phím trên Emulator');
+    // Ô nhập đã có sẵn đúng giá trị (vd New Session tự điền *2309*01#) thì bấm Send luôn, không xoá rồi gõ lại
+    const prefilled = emu.dial.value.trim() === input;
+    if (!prefilled) setValue(emu.dial, '');
+    for (const ch of prefilled ? '' : input) {
+      const key = findLeafByText(emu.root, ch);
+      if (abortRun) return ABORTED;
+      if (key) { key.click(); await sleep(limits().keyDelay); }
+    }
+    if (emu.dial.value !== input) setValue(emu.dial, input);
+    await sleep(limits().keyDelay); // nghỉ sau khi nhập xong rồi mới bấm Send
+    if (abortRun) return ABORTED;
+    const wait = waitScreen(RESP_TIMEOUT_MS, emu.screen);
+    lastSentAt = Date.now(); // tính thời gian phản hồi từ lúc bấm Send, không tính thời gian gõ phím
+    emu.send.click();
+    return wait;
+  }
+
+  // ---------- Cấu hình (biến theo từng môi trường) ----------
+  // Một bảng biến duy nhất cho mỗi môi trường. #MSISDN tự điền vào Emulator, #PIN... dùng trong các bước.
+  let allVars = {};
+  const envVars = () => allVars[HOST] || [];
+  const VAR_RE = /#([A-Z][A-Z0-9_]*)/g;
+  const findVar = (name) => envVars().find((x) => x.name === name) || null;
+
+  function resolveVars(str) {
+    return String(str || '').replace(VAR_RE, (m, name) => {
+      const v = findVar(name);
+      if (!v || v.value === '') throw new Error(`Chưa khai báo giá trị cho #${name} trong tab Cấu hình (${HOST})`);
+      return v.value;
+    });
+  }
+
+  // Khi Record: nếu tester gõ đúng giá trị của một biến bí mật (vd PIN) thì ghi thành #TÊN
+  function maskWithVars(input) {
+    const v = envVars().find((x) => x.secret && x.value && x.value === input);
+    return v ? `#${v.name}` : input;
+  }
+
+  // ---------- Placeholder & so sánh ----------
+  const PH = {
+    '{số}': '-?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\\.[0-9]+)?',
+    '{chữ}': '\\S+',
+    '{bất kỳ}': '[^\\n]*',
+  };
+  const PH_SPLIT = /(\{số\}|\{chữ\}|\{bất kỳ\})/;
+  const hasPH = (s) => PH_SPLIT.test(s || '');
+  const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const phToRegex = (s) => String(s).split(PH_SPLIT).map((p) => PH[p] || escRe(p)).join('');
+  // Kiểu regex: giữ nguyên regex người dùng viết, chỉ thay placeholder
+  const phInRegex = (s) => String(s).split(PH_SPLIT).map((p) => PH[p] || p).join('');
+
+  const norm = (s) => String(s || '').replace(/\r\n/g, '\n').split('\n').map((l) => l.trimEnd()).join('\n').trim();
+
+  function matchText(expect, actual, mode) {
+    const a = norm(actual);
+    const e = norm(expect);
+    switch (mode) {
+      case 'equals': return hasPH(e) ? new RegExp('^' + phToRegex(e) + '$').test(a) : a === e;
+      case 'not_contains': return hasPH(e) ? !new RegExp(phToRegex(e)).test(a) : !a.includes(e);
+      case 'regex': try { return new RegExp(phInRegex(norm(expect)), 'm').test(a); } catch (_) { return false; }
+      case 'any': return true;
+      default: return hasPH(e) ? new RegExp(phToRegex(e)).test(a) : a.includes(e);
+    }
+  }
+
+  // Luật chung: tự kiểm tra ở mọi bước, không cần khai báo
+  function globalRules(a, e) {
+    // Vượt giới hạn ký tự: chuỗi dài hơn ngưỡng, hoặc đã bị cắt (kết thúc bằng "..." / dòng cuối "#. ...")
+    const truncated = /(\.\.\.|…)\s*$/.test(a) && !/(\.\.\.|…)\s*$/.test(e);
+    if (a.length > limits().maxChars || truncated) return 'Luật chung: vượt giới hạn ký tự';
+    const bad = GLOBAL_BAD.find((b) => a.includes(b) && !e.includes(b));
+    if (bad) return `Luật chung: màn hình chứa "${bad}"`;
+    if (a === 'Success' && e !== 'Success') return 'Luật chung: màn hình chỉ có "Success"';
+    const unresolved = a.match(/#[A-Z][A-Z0-9_]{2,}/);
+    if (unresolved && !e.includes(unresolved[0])) return `Luật chung: biến chưa được thay giá trị "${unresolved[0]}"`;
+    if (a.includes("''") && !e.includes("''")) return "Luật chung: dấu nháy bị nhân đôi ('')";
+    const enc = a.match(/\uFEFF|ï»¿|Ã.|Â./);
+    if (enc && !e.includes(enc[0])) return `Luật chung: lỗi font/encoding ("${enc[0] === '\uFEFF' ? 'BOM' : enc[0]}")`;
+    // Số có dấu phẩy sai định dạng, vd "11,,951", "1,23", "12,3456"
+    const badNum = (a.match(/\d[\d,]*\d/g) || []).find((t) => t.includes(',') && !/^\d{1,3}(,\d{3})+$/.test(t));
+    // Số sai định dạng không bao giờ là cố ý: báo sai kể cả khi mong đợi ghi đúng chuỗi đó (vd ghi lại bằng Record lúc đang lỗi)
+    if (badNum) return `Luật chung: số sai định dạng ("${badNum}")`;
+    const opts = a.split('\n').map((l) => l.match(/^\s*\d+\s*\.\s*(.+)$/)).filter(Boolean).map((m) => m[1].trim().toLowerCase());
+    const dup = opts.find((o, k) => opts.indexOf(o) !== k);
+    if (dup) {
+      const eopts = e.split('\n').map((l) => l.match(/^\s*\d+\s*\.\s*(.+)$/)).filter(Boolean).map((m) => m[1].trim().toLowerCase());
+      if (eopts.filter((o) => o === dup).length < 2) return `Luật chung: menu có lựa chọn trùng nhau ("${dup}")`;
+    }
+    return '';
+  }
+
+  function check(step, actual) {
+    const a = norm(actual);
+    const e = norm(step.expect);
+    let ok = matchText(step.expect, actual, step.mode);
+    let note = '';
+    if (ok) {
+      note = globalRules(a, e);
+      if (note) ok = false;
+    }
+    return { ok, note };
+  }
+
+  // Đánh dấu từng dòng thực tế khác mong đợi (chỉ áp dụng cho "khớp chính xác")
+  function diffLines(expect, actual, mode) {
+    const el = norm(expect).split('\n');
+    const al = norm(actual).split('\n');
+    const lineOk = (e, a) => {
+      if (e === undefined) return false;
+      try {
+        if (mode === 'regex') return new RegExp('^' + phInRegex(e) + '$').test(a);
+        return hasPH(e) ? new RegExp('^' + phToRegex(e) + '$').test(a) : e === a;
+      } catch (_) { return e === a; }
+    };
+    const rows = al.map((a, i) => ({ text: a, bad: !lineOk(el[i], a) }));
+    for (let i = al.length; i < el.length; i++) rows.push({ text: `(thiếu dòng: ${el[i]})`, bad: true });
+    return rows;
+  }
+
+  // Record: đổi số liệu thay đổi thành {số}, giữ nguyên số thứ tự menu ("1. ...")
+  function numbersToPH(text) {
+    return String(text).split('\n').map((line) => {
+      const m = line.match(/^(\s*\d+\.\s?)(.*)$/);
+      const prefix = m ? m[1] : '';
+      const rest = m ? m[2] : line;
+      return prefix + rest.replace(/(?<![\w.,])-?\d[\d,]*(?:\.\d+)?(?![\w])/g,
+        (tok) => (tok.replace(/\D/g, '').length >= 2 || tok.includes(',')) ? '{số}' : tok);
+    }).join('\n');
+  }
+
+  // ---------- Chạy ----------
+  let settings = { continueOnFail: false, recordNumbers: true, collapsed: {}, limits: {} };
+  // Ngưỡng theo môi trường: thời gian phản hồi (giây) và số ký tự tối đa mỗi màn hình
+  const limits = () => ({ slowSec: 5, maxChars: 182, keyDelay: KEY_DELAY_MS, ...(settings.limits[HOST] || {}) });
+  let abortRun = false;
+
+  async function runCase(tc, onStep) {
+    const emu = emulator();
+    if (!emu) throw new Error('Không thấy Emulator. Hãy mở khung Emulator trên CMS trước.');
+    const mv = findVar('MSISDN');
+    const msisdn = mv && mv.value ? mv.value : ''; // trống thì giữ nguyên số trên Emulator
+    const inputs = tc.steps.map((s) => resolveVars(s.input)); // báo lỗi biến trước khi bấm
+    if (msisdn && emu.msisdn) setValue(emu.msisdn, msisdn);
+    if (emu.newSession) { emu.newSession.click(); await sleep(600); }
+    if (abortRun) throw new Error('Đã dừng chạy.');
+    const results = [];
+    const startedAt = new Date();
+    for (let i = 0; i < tc.steps.length; i++) {
+      if (abortRun) throw new Error('Đã dừng chạy.');
+      const step = tc.steps[i];
+      const s = await typeAndSend(emu, inputs[i]);
+      const respMs = Date.now() - lastSentAt;
+      if (abortRun || s === ABORTED) throw new Error('Đã dừng chạy.');
+      const actual = s ? s.text : null;
+      const r = actual === null
+        ? { ok: false, note: `Không nhận được màn hình sau ${RESP_TIMEOUT_MS / 1000}s (đã nghe ${wsFrames} frame WebSocket${wsFrames ? '' : ' – hãy F5 trang sau khi cài/reload extension'})` }
+        : check(step, actual);
+      const ms = respMs;
+      const L = limits();
+      const warn = actual !== null && ms > L.slowSec * 1000 ? `Phản hồi chậm: ${(ms / 1000).toFixed(1)}s (ngưỡng ${L.slowSec}s)` : '';
+      results.push({ index: i + 1, input: step.input, expect: step.expect, mode: step.mode, actual, ms, warn, open: !r.ok, ...r });
+      onStep && onStep(results);
+      if (!r.ok && (!settings.continueOnFail || actual === null)) break;
+    }
+    const em2 = emulator();
+    return {
+      caseId: tc.id,
+      caseName: tc.name,
+      jira: tc.jira || '',
+      msisdn: (em2 && em2.msisdn && em2.msisdn.value) || msisdn,
+      transId: (em2 && em2.transId && em2.transId.value) || '',
+      startedAt,
+      results,
+      passed: results.length === tc.steps.length && results.every((r) => r.ok),
+    };
+  }
+
+  // ---------- Ghi lại (Record) ----------
+  let recording = null;
+  document.addEventListener('click', (ev) => {
+    if (!recording) return;
+    const emu = emulator();
+    if (!emu || !emu.send.contains(ev.target)) return;
+    const input = maskWithVars(emu.dial ? emu.dial.value : '');
+    waitScreen(RESP_TIMEOUT_MS, emu.screen).then((s) => {
+      if (!recording) return;
+      const raw = s ? s.text : '';
+      recording.steps.push({ input, expect: settings.recordNumbers ? numbersToPH(raw) : raw, mode: 'equals' });
+      render();
+    });
+  }, true);
+
+  // ---------- Copy bug (format Jira) ----------
+  function optionLabel(prevScreen, input) {
+    if (!prevScreen) return null;
+    for (const line of String(prevScreen).split(/\r?\n/)) {
+      const l = line.trim();
+      if (l.startsWith(input + '.') || l.startsWith(input + ' .')) return l.replace(/^(\S+?)\.\s*/, '$1. ');
+    }
+    return null;
+  }
+
+  function stepLine(results, i) {
+    const r = results[i];
+    if (i === 0) return `Quay ${r.input}`;
+    const label = optionLabel(results[i - 1].actual, r.input);
+    return label ? `Chọn ${label}` : `Nhập ${r.input}`;
+  }
+
+  function bugText(run) {
+    const fail = run.results.find((r) => !r.ok);
+    const lines = [];
+    const lineOf = [];
+    run.results.forEach((r, i) => {
+      const text = stepLine(run.results, i);
+      const isBack = i > 0 && r.input === '#' && /Back|Rudi|Nyuma/i.test(text);
+      if (isBack && lines.length) lines[lines.length - 1] += ' >> Back';
+      else lines.push(text);
+      lineOf[i] = lines.length;
+    });
+    let expected = '';
+    if (fail) {
+      if (fail.mode === 'not_contains') expected = `Không chứa: ${fail.expect}`;
+      else if (fail.mode === 'regex') expected = `Khớp mẫu: ${fail.expect}`;
+      else expected = fail.expect;
+    }
+    const actual = fail ? (fail.actual === null ? '(không có phản hồi)' : fail.actual) : '';
+    return [
+      `Acc: ${run.msisdn}`,
+      `Link: ${location.href}`,
+      '',
+      'Step:',
+      lines.map((t, i) => `${i + 1}. ${t}`).join('\n'),
+      '',
+      'Actual:',
+      `${fail ? lineOf[fail.index - 1] : ''}. ${actual}`,
+      fail && fail.note ? `(${fail.note})` : null,
+      '',
+      'Expected:',
+      expected,
+    ].filter((l) => l !== null).join('\n');
+  }
+
+  async function copyText(text) {
+    try {
+      if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(text); return true; }
+    } catch (e) { /* thử cách khác */ }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      return ok;
+    } catch (e) { return false; }
+  }
+
+  // ---------- Giao diện ----------
+  const host = document.createElement('div');
+  host.id = 'ussd-autotest-host';
+  document.documentElement.appendChild(host);
+  const shadow = host.attachShadow({ mode: 'open' });
+  shadow.innerHTML = `
+  <style>
+    :host { all: initial; }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+    .fab { position: fixed; left: 16px; bottom: 16px; z-index: 2147483646; background: #e8590c; color: #fff;
+      border: 0; border-radius: 22px; padding: 10px 18px; font-size: 14px; font-weight: 600; cursor: pointer;
+      box-shadow: 0 4px 14px rgba(232,89,12,.35); transition: transform .12s, box-shadow .12s; display: flex; align-items: center; gap: 8px; }
+    .fab:hover { transform: translateY(-1px); box-shadow: 0 6px 18px rgba(232,89,12,.45); }
+    .fab .dot { width: 9px; height: 9px; border-radius: 50%; background: #fff; display: none; }
+    .fab.pass .dot { display: inline-block; background: #4ade80; }
+    .fab.fail .dot { display: inline-block; background: #fecaca; box-shadow: 0 0 0 2px #dc2626 inset; }
+    .fab.running .dot { display: inline-block; background: #fde68a; }
+    .panel { position: fixed; left: 16px; top: 80px; width: 600px; height: 82vh; min-width: 380px; min-height: 300px;
+      max-width: calc(100vw - 8px); max-height: calc(100vh - 8px); resize: both;
+      z-index: 2147483647; background: #fff; color: #1f2328; border: 1px solid #e5e7eb; border-radius: 12px;
+      box-shadow: 0 12px 32px rgba(0,0,0,.22); display: flex; flex-direction: column; overflow: hidden; font-size: 13px; }
+    .panel[hidden] { display: none; }
+    .hd { cursor: move; display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid #fde3cf;
+      background: linear-gradient(90deg, #fff4e6, #fffaf5); }
+    .hd b { flex: 1; font-size: 14px; color: #9a3412; }
+    .env { font-size: 11px; background: #fff; border: 1px solid #fed7aa; color: #9a3412; padding: 2px 8px; border-radius: 10px; }
+    .body { flex: 1; overflow: auto; padding: 12px; position: relative; background: #fcfcfd; }
+    .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 8px; }
+    button.b { border: 1px solid #d0d7de; background: #fff; border-radius: 6px; padding: 5px 11px; cursor: pointer; font-size: 12px; color: #1f2328;
+      transition: background .12s, border-color .12s, transform .05s; }
+    button.b:hover { background: #f3f4f6; border-color: #b6bec8; }
+    button.b:active { transform: translateY(1px); }
+    button.b:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid #93c5fd; outline-offset: 1px; }
+    button.b:disabled { opacity: .5; cursor: not-allowed; }
+    button.p { background: #2563eb; border-color: #2563eb; color: #fff; }
+    button.p:hover { background: #1d4ed8; border-color: #1d4ed8; }
+    button.r { background: #dc2626; border-color: #dc2626; color: #fff; }
+    button.r:hover { background: #b91c1c; border-color: #b91c1c; }
+    button.g { background: #f0fdf4; border-color: #86efac; color: #166534; }
+    button.g:hover { background: #dcfce7; }
+    .case { background: #fff; border: 1px solid #e5e7eb; border-radius: 10px; padding: 9px 11px; margin-bottom: 8px; transition: border-color .12s, box-shadow .12s; }
+    .case.click { cursor: pointer; }
+    .case.click:hover { border-color: #93c5fd; box-shadow: 0 2px 8px rgba(37,99,235,.08); }
+    .case.pass { border-left: 4px solid #16a34a; }
+    .case.fail { border-left: 4px solid #dc2626; }
+    .case.running { border-left: 4px solid #f59e0b; }
+    .case.stopped { border-left: 4px solid #9ca3af; opacity: .85; }
+    .chip.stop, .st.stop { background: #f3f4f6; color: #4b5563; }
+    .cnote { font-size: 12px; color: #4b5563; margin: 2px 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+    textarea.f.note-in { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; min-height: 44px; }
+    .case .t { font-weight: 600; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .tag { font-size: 11px; font-weight: 500; padding: 1px 7px; border-radius: 10px; background: #eef2ff; color: #3730a3; text-decoration: none; }
+    a.tag:hover { background: #e0e7ff; text-decoration: underline; }
+    .st { font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 10px; }
+    .st.pass { background: #dcfce7; color: #166534; }
+    .st.fail { background: #fee2e2; color: #991b1b; }
+    .grp { display: flex; align-items: center; gap: 6px; font-weight: 600; color: #9a3412; font-size: 12px; margin: 12px 0 6px;
+      padding: 6px 8px; border-radius: 8px; background: #fff7ed; border: 1px solid #fde3cf; cursor: pointer; user-select: none; transition: background .12s; }
+    .grp:hover { background: #ffedd5; }
+    .fbody { margin-left: 10px; padding-left: 10px; border-left: 2px solid #fde3cf; }
+    .folder.lv1 > .grp { background: #fffbf7; font-size: 12px; }
+    .folder.lv2 > .grp, .folder.lv3 > .grp { background: #fff; font-size: 12px; }
+    .grp input.rn { padding: 3px 6px; }
+    .folder.lv1 .gname, .folder.lv2 .gname, .folder.lv3 .gname { text-transform: none; letter-spacing: 0; }
+    .grp .gname { text-transform: uppercase; letter-spacing: .04em; }
+    .grp .caret { display: inline-block; transition: transform .15s; color: #c2410c; font-size: 11px; }
+    .grp .caret.open { transform: rotate(90deg); }
+
+    button.b.sm { padding: 3px 9px; font-size: 11px; }
+    .hd button { cursor: pointer; }
+    .runbar { position: sticky; top: -12px; z-index: 3; margin: -12px -12px 10px; padding: 8px 12px; display: flex; align-items: center; gap: 8px;
+      background: #fffbeb; border-bottom: 1px solid #fde68a; }
+    .runbar.done-pass { background: #f0fdf4; border-color: #bbf7d0; }
+    .runbar.done-fail { background: #fef2f2; border-color: #fecaca; }
+    .case.is-running { border-color: #f59e0b; box-shadow: 0 0 0 2px #fde68a; }
+    .st.click { cursor: pointer; }
+    .st.click:hover { text-decoration: underline; }
+    .saved { font-size: 11px; color: #16a34a; margin-left: auto; transition: opacity .3s; }
+    .kbd { font-size: 11px; color: #6b7280; }
+    .body.anim > * { animation: fadein .12s ease-out; }
+    @keyframes fadein { from { opacity: .4; } to { opacity: 1; } }
+    .muted { color: #6b7280; font-size: 12px; }
+    input.f, select.f, textarea.f { width: 100%; border: 1px solid #d0d7de; border-radius: 6px; padding: 6px 8px; font-size: 12px; color: #1f2328; background: #fff; transition: border-color .12s; }
+    input.f:focus, select.f:focus, textarea.f:focus { border-color: #60a5fa; outline: none; }
+    textarea.f { font-family: ui-monospace, Menlo, Consolas, monospace; min-height: 56px; resize: vertical; }
+    label { display: block; font-size: 12px; color: #6b7280; margin: 6px 0 3px; }
+    label.inline { display: inline-flex; align-items: center; gap: 4px; margin: 0; cursor: pointer; }
+    .step { background: #fff; border: 1px solid #e5e7eb; border-radius: 8px; padding: 8px; margin-bottom: 8px; }
+    .step .sh { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; }
+    .step .sh input { width: 160px; }
+    .res { border-left: 4px solid #16a34a; background: #f0fdf4; padding: 6px 8px; margin-top: 6px; border-radius: 6px; }
+    .res.bad { border-color: #dc2626; background: #fef2f2; }
+    .res.warn { border-color: #f59e0b; background: #fffbeb; }
+    .res .rh { display: flex; align-items: center; gap: 6px; cursor: pointer; user-select: none; }
+    .res .rh .chev { margin-left: auto; color: #9ca3af; font-size: 11px; }
+    .res .rd { margin-top: 4px; }
+    .note { color: #991b1b; font-size: 12px; margin-top: 2px; }
+    .note.w { color: #92400e; }
+    pre { margin: 4px 0 0; white-space: pre-wrap; word-break: break-word; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; background: #fff; border: 1px solid #eef0f3; border-radius: 6px; padding: 6px 8px; }
+    pre span { display: block; font-family: ui-monospace, Menlo, Consolas, monospace; }
+    pre .bad { background: #fecaca; border-radius: 3px; }
+    .rec { color: #dc2626; font-weight: 600; }
+    .sum { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
+    .chip { font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 12px; }
+    .chip.pass { background: #dcfce7; color: #166534; }
+    .chip.fail { background: #fee2e2; color: #991b1b; }
+    .chip.run { background: #fef3c7; color: #92400e; }
+    .toast { position: sticky; top: 0; z-index: 2; background: #16a34a; color: #fff; padding: 7px 10px; border-radius: 6px; margin-bottom: 8px; font-size: 12px; box-shadow: 0 2px 8px rgba(0,0,0,.12); }
+    .err { background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; padding: 6px 10px; border-radius: 6px; margin-bottom: 8px; }
+    .modal { position: absolute; inset: 0; background: rgba(0,0,0,.35); display: flex; align-items: center; justify-content: center; padding: 16px; }
+    .modal .box { background: #fff; border-radius: 10px; padding: 12px; width: 100%; }
+    .modal textarea { width: 100%; height: 300px; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; }
+    table.v { width: 100%; border-collapse: collapse; }
+    table.v td { padding: 3px; vertical-align: middle; }
+    ol.help { padding-left: 18px; margin: 0; line-height: 1.6; }
+    ol.help li { margin-bottom: 4px; }
+    .schip { position: fixed; left: 16px; bottom: 62px; z-index: 2147483646; display: flex; align-items: center; gap: 2px;
+      background: #EEEDFE; color: #3C3489; border: 1px solid #AFA9EC; border-radius: 14px; font-size: 12px; box-shadow: 0 2px 8px rgba(83,74,183,.18); }
+    .schip[hidden], .hchip[hidden] { display: none; }
+    .schip button, .hchip button { border: 0; background: transparent; color: inherit; cursor: pointer; font-size: 12px; padding: 5px 8px; border-radius: 12px; }
+    .schip button:hover, .hchip button:hover { background: #CECBF6; }
+    .hchip { display: flex; align-items: center; background: #EEEDFE; color: #3C3489; border: 1px solid #AFA9EC; border-radius: 12px; font-size: 11px; max-width: 220px; }
+    .hchip .qn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 2px 4px 2px 8px; }
+    .hchip button { padding: 2px 7px; font-size: 11px; }
+    .vsum { padding: 6px 10px; border-radius: 6px; font-size: 12px; font-weight: 600; margin: 8px 0; background: #EEEDFE; color: #3C3489; }
+    .vsum.warn { background: #fffbeb; color: #92400e; border: 1px solid #fde68a; }
+    .vsec { font-size: 12px; font-weight: 600; color: #4b5563; margin: 12px 0 4px; padding-bottom: 3px; border-bottom: 1px solid #eef0f3; }
+    .vrow { display: flex; gap: 8px; align-items: baseline; padding: 5px 8px; border-radius: 6px; cursor: pointer; border: 1px solid transparent; }
+    .vrow:hover { background: #f5f5ff; border-color: #e0defc; }
+    .vrow.cur { background: #EEEDFE; border-color: #AFA9EC; }
+    .vrow .vid { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11px; color: #534AB7; min-width: 44px; font-weight: 600; }
+    .vrow .vsn { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11px; color: #1f2328; white-space: pre-wrap; word-break: break-all; }
+    .vrow .vsn mark { background: #fde68a; color: inherit; border-radius: 2px; }
+    .vnav { display: flex; align-items: center; gap: 6px; }
+    .vlink { color: #534AB7; cursor: pointer; text-decoration: underline; background: none; border: 0; padding: 0; font: inherit; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; }
+    button.findvar { margin-left: 6px; }
+    code { background: #f3f4f6; padding: 0 4px; border-radius: 4px; font-family: ui-monospace, Menlo, Consolas, monospace; }
+  </style>
+  <button class="fab" id="fab"><span class="dot"></span>DevToolkit</button>
+  <div class="schip" id="schip" hidden><button id="schipOpen" title="Mở kết quả tìm"></button><button id="schipOff" title="Tắt tìm (Esc)" aria-label="Tắt tìm">✕</button></div>
+  <div class="panel" id="panel" hidden>
+    <div class="hd"><b>USSD DevToolkit</b><span class="hchip" id="hchip" hidden><span class="qn" id="hchipQ"></span><button id="hchipOff" title="Tắt tìm (Esc)" aria-label="Tắt tìm">✕</button></span><span class="env">${HOST}</span><button class="b sm" id="resetPos" title="Đưa panel về vị trí và kích thước mặc định">Đặt lại</button><button class="b" id="close" title="Thu nhỏ">–</button></div>
+    <div class="body" id="body"></div>
+  </div>`;
+
+  const $ = (sel) => shadow.querySelector(sel);
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const uid = () => Math.random().toString(36).slice(2, 10);
+  const MODES = [['contains', 'chứa'], ['equals', 'khớp chính xác'], ['not_contains', 'không chứa'], ['regex', 'regex'], ['any', 'không kiểm']];
+  const modeName = (m) => (MODES.find((x) => x[0] === m) || [m, m])[1];
+  const JIRA_BASE = 'https://jira.viettelmoney.vn/browse/';
+  const jiraTag = (k) => (k ? `<a class="tag" href="${JIRA_BASE}${encodeURIComponent(k)}" target="_blank" rel="noopener" data-stop>${esc(k)}</a>` : '');
+  const statusTag = (c) => {
+    if (runInfo && runInfo.currentId === c.id) return '<span class="st" style="background:#fef3c7;color:#92400e">Đang chạy…</span>';
+    if (!c.last) return '';
+    const has = !!lastRunById[c.id];
+    return `<span class="st ${c.last.passed ? 'pass' : 'fail'} ${has ? 'click' : ''}" ${has ? `data-showrun="${c.id}" data-stop` : ''}
+      title="${has ? 'Bấm để xem chi tiết · ' : ''}Lần chạy gần nhất: ${esc(new Date(c.last.at).toLocaleString('vi-VN'))}">${c.last.passed ? 'PASS' : 'FAIL'}</span>`;
+  };
+
+  let cases = [];
+  let view = { name: 'list' };
+  let lastRuns = [];
+  let search = '';
+
+  $('#fab').onclick = () => { $('#panel').hidden = !$('#panel').hidden; updateChips(); };
+  $('#close').onclick = () => { $('#panel').hidden = true; updateChips(); };
+
+  const saveCases = () => store.set(K_CASES, cases);
+
+  function toast(msg) {
+    const t = document.createElement('div');
+    t.className = 'toast'; t.textContent = msg;
+    $('#body').prepend(t);
+    setTimeout(() => t.remove(), 2500);
+  }
+
+  function errorMsg(msg) {
+    const t = document.createElement('div');
+    t.className = 'err'; t.textContent = msg;
+    $('#body').prepend(t);
+  }
+
+  function showText(title, text) {
+    const m = document.createElement('div');
+    m.className = 'modal';
+    m.innerHTML = `<div class="box"><div class="muted" style="margin-bottom:6px">${esc(title)}</div><textarea readonly>${esc(text)}</textarea><div class="row" style="margin:8px 0 0"><button class="b">Đóng</button></div></div>`;
+    $('#panel').appendChild(m);
+    const ta = m.querySelector('textarea'); ta.focus(); ta.select();
+    m.querySelector('button').onclick = () => m.remove();
+  }
+
+  // Nhớ vị trí cuộn theo từng màn để không bị nhảy lên đầu khi vẽ lại
+  const scrollMem = {};
+  let lastViewKey = '';
+  let running = false;
+  let runInfo = null;          // { total, doneCount, currentId }
+  const lastRunById = {};      // kết quả chạy gần nhất của từng case (trong phiên)
+
+  function render() {
+    const body = $('#body');
+    const key = recording ? 'rec' : view.name + ':' + (view.id || view.caseId || '');
+    if (lastViewKey) scrollMem[lastViewKey] = body.scrollTop;
+    const active = shadow.activeElement;
+    const activeSel = active && active.id ? '#' + active.id : null;
+    const caret = active && typeof active.selectionStart === 'number' ? active.selectionStart : null;
+    const prevKey = lastViewKey;
+    body.oninput = null; body.onchange = null;
+    body.classList.toggle('anim', key !== prevKey); // chỉ hiệu ứng khi chuyển màn, không nháy khi cập nhật
+    renderView(body);
+    updateChips();
+    body.scrollTop = scrollMem[key] || 0;
+    lastViewKey = key;
+    if (activeSel && key === prevKey) {
+      const el = shadow.querySelector(activeSel);
+      if (el && el !== active) { el.focus(); if (caret !== null && el.setSelectionRange) try { el.setSelectionRange(caret, caret); } catch (e) { /* */ } }
+    }
+  }
+
+  function renderView(body) {
+    if (recording) return renderRecording(body);
+    ({ list: renderList, edit: renderEdit, result: renderResult, vars: renderVars, help: renderHelp, search: renderSearch }[view.name] || renderList)(body);
+  }
+
+  function renderRecording(body) {
+    body.innerHTML = `
+      <div class="row"><span class="rec">Đang ghi</span><span class="muted">Bấm tay trên Emulator như bình thường. Mỗi lần Send sẽ được ghi lại.</span></div>
+      <div class="row"><label class="inline"><input type="checkbox" id="recNum" ${settings.recordNumbers ? 'checked' : ''}> Tự đổi số liệu thành {số}</label></div>
+      ${recording.steps.map((s, i) => `<div class="step"><b>${i + 1}. ${esc(s.input)}</b><pre>${esc(s.expect)}</pre></div>`).join('') || '<div class="muted">Chưa có bước nào.</div>'}
+      <div class="row"><button class="b p" id="stopRec">Dừng & lưu</button><button class="b" id="cancelRec">Huỷ</button></div>`;
+    $('#recNum').onchange = async (e) => { settings.recordNumbers = e.target.checked; await store.set(K_SETTINGS, settings); };
+    $('#stopRec').onclick = async () => {
+      const tc = { id: uid(), name: 'Case mới (ghi lại)', group: '', jira: '', msisdn: '', steps: recording.steps };
+      recording = null;
+      cases.push(tc); await saveCases();
+      view = { name: 'edit', id: tc.id }; render();
+    };
+    $('#cancelRec').onclick = () => { recording = null; render(); };
+  }
+
+  function filteredCases() {
+    const q = search.trim().toLowerCase();
+    if (!q) return cases;
+    return cases.filter((c) => [c.name, c.jira, c.group, c.note].some((x) => String(x || '').toLowerCase().includes(q)));
+  }
+
+  // ---------- Thư mục phân cấp: "Blackswan - FAQ" = thư mục Blackswan, con FAQ ----------
+  const NONE = '__none';
+  const normGroup = (g) => String(g || '').split('-').map((x) => x.trim()).filter(Boolean).join(' - ');
+  const pathOf = (c) => normGroup(c.group) || NONE;
+  const inPath = (c, path) => { const p = pathOf(c); return p === path || p.startsWith(path + ' - '); };
+  const lastSeg = (path) => path.split(' - ').pop();
+  let renaming = null; // đường dẫn thư mục đang đổi tên
+
+  function buildTree(list) {
+    const root = { path: '', name: '', children: new Map(), cases: [] };
+    for (const c of list) {
+      const p = pathOf(c);
+      const parts = p === NONE ? [NONE] : p.split(' - ');
+      let node = root;
+      parts.forEach((part, i) => {
+        const path = parts.slice(0, i + 1).join(' - ');
+        if (!node.children.has(part)) node.children.set(part, { path, name: part === NONE ? 'Chưa phân nhóm' : part, children: new Map(), cases: [] });
+        node = node.children.get(part);
+      });
+      node.cases.push(c);
+    }
+    return root;
+  }
+  const allCasesOf = (node) => [...node.cases, ...[...node.children.values()].flatMap(allCasesOf)];
+  const allPaths = (node) => [...node.children.values()].flatMap((n) => [n.path, ...allPaths(n)]);
+  const sortedChildren = (node) => [...node.children.values()].sort((a, b) => (a.path === NONE ? 1 : b.path === NONE ? -1 : a.name.localeCompare(b.name)));
+
+  function downloadJson(data, name) {
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+    a.download = name; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+  const fileSlug = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd').replace(/[^\w]+/g, '-').replace(/^-|-$/g, '').toLowerCase();
+
+  function renderList(body) {
+    const list = filteredCases();
+    const tree = buildTree(list);
+    const folderPaths = allPaths(tree);
+    const dis = running ? 'disabled' : '';
+    const card = (c) => `
+      <div class="case click ${runInfo && runInfo.currentId === c.id ? 'is-running' : ''}" data-open="${c.id}">
+        <div class="t">${esc(c.name)} ${jiraTag(c.jira)} ${statusTag(c)}</div>
+        ${c.note ? `<div class="cnote" title="${esc(c.note)}">${esc(c.note)}</div>` : ''}
+        <div class="muted">${c.steps.length} bước</div>
+        <div class="row" style="margin:6px 0 0">
+          <button class="b p" data-run="${c.id}" ${dis}>Run</button>
+          <button class="b" data-dup="${c.id}">Nhân bản</button>
+          <button class="b" data-del="${c.id}">Xoá</button>
+        </div>
+      </div>`;
+    const nPassAll = lastRuns.filter((r) => r.passed).length;
+    const nFailAll = lastRuns.filter((r) => r.done && !r.passed && !r.stopped).length;
+    const runbar = running
+      ? `<div class="runbar"><b>Đang chạy ${Math.min(runInfo.doneCount + 1, runInfo.total)}/${runInfo.total}…</b>
+           <span class="st pass">${nPassAll} PASS</span><span class="st fail">${nFailAll} FAIL</span>
+           <button class="b sm" id="viewRun" style="margin-left:auto">Xem tiến trình</button><button class="b sm r" id="stopList">Dừng</button></div>`
+      : (lastRuns.length && lastRuns.every((r) => r.done) && !runbarDismissed
+        ? `<div class="runbar ${nFailAll ? 'done-fail' : 'done-pass'}"><b>Lần chạy vừa xong:</b>
+             <span class="st pass">${nPassAll} PASS</span><span class="st fail">${nFailAll} FAIL</span>
+             <button class="b sm" id="viewRun" style="margin-left:auto">Xem chi tiết</button><button class="b sm" id="hideRunbar">Ẩn</button></div>` : '');
+    const folderHtml = (node, level) => {
+      const items = allCasesOf(node);
+      const nPass = items.filter((c) => c.last && c.last.passed).length;
+      const nFail = items.filter((c) => c.last && !c.last.passed).length;
+      const closed = !search.trim() && settings.collapsed[node.path];
+      const isNone = node.path === NONE;
+      const nameHtml = renaming === node.path
+        ? `<input class="f rn" id="rnInput" value="${esc(node.name)}" data-rnpath="${esc(node.path)}" style="width:200px">`
+        : `<span class="gname">${esc(node.name)} (${items.length})</span>`;
+      return `<div class="folder lv${Math.min(level, 3)}">
+        <div class="grp" data-grp="${esc(node.path)}">
+          <span class="caret ${closed ? '' : 'open'}">▸</span>
+          ${nameHtml}
+          ${nPass ? `<span class="st pass">${nPass} PASS</span>` : ''}${nFail ? `<span class="st fail">${nFail} FAIL</span>` : ''}
+          <span style="margin-left:auto"></span>
+          <button class="b sm p" data-rungrp="${esc(node.path)}" ${dis}>Run</button>
+          ${isNone ? '' : `<button class="b sm" data-rngrp="${esc(node.path)}">Đổi tên</button>`}
+          <button class="b sm" data-expgrp="${esc(node.path)}">Export</button>
+          <button class="b sm" data-delgrp="${esc(node.path)}" ${dis}>Xoá</button>
+        </div>
+        ${closed ? '' : `<div class="fbody">${sortedChildren(node).map((c) => folderHtml(c, level + 1)).join('')}${node.cases.map(card).join('')}</div>`}
+      </div>`;
+    };
+    body.innerHTML = `
+      ${runbar}
+      <div class="row">
+        <button class="b p" id="new">+ Case mới</button>
+        <button class="b r" id="rec">Record</button>
+        <button class="b" id="runAll" ${dis}>Chạy tất cả</button>
+        <button class="b" id="vars">Cấu hình</button>
+        <button class="b" id="vsOpen" title="Tìm biến trong kịch bản đang mở (Ctrl+Shift+F)">Tìm biến</button>
+        <button class="b" id="exp">Export</button>
+        <button class="b" id="imp">Import</button>
+        <button class="b" id="help">Chú thích</button>
+        <input type="file" id="file" accept=".json,application/json" hidden>
+      </div>
+      <div class="row">
+        <input class="f" id="search" placeholder="Tìm theo tên, mã Jira, nhóm, ghi chú…" value="${esc(search)}" style="flex:1">
+        <label class="inline"><input type="checkbox" id="cont" ${settings.continueOnFail ? 'checked' : ''}> Chạy hết khi gặp lỗi</label>
+      </div>
+      ${folderPaths.length > 1 ? `<div class="row" style="justify-content:flex-end;margin-bottom:0">
+        <button class="b sm" id="expandAll">Mở hết</button><button class="b sm" id="collapseAll">Đóng hết</button></div>` : ''}
+      ${list.length ? sortedChildren(tree).map((n) => folderHtml(n, 0)).join('')
+        : `<div class="muted">${cases.length ? 'Không có case khớp ô tìm kiếm.' : 'Chưa có test case. Bấm Record rồi thao tác trên Emulator, hoặc tạo case mới.'}</div>`}`;
+
+    $('#new').onclick = async () => {
+      const tc = { id: uid(), name: 'Case mới', group: '', jira: '', msisdn: '', steps: [{ input: '*2309*01#', expect: '', mode: 'contains' }] };
+      cases.push(tc); await saveCases(); view = { name: 'edit', id: tc.id }; render();
+    };
+    $('#rec').onclick = () => {
+      const emu = emulator();
+      if (!emu) { errorMsg('Không thấy Emulator. Hãy mở khung Emulator trên CMS trước.'); return; }
+      recording = { steps: [], msisdn: emu.msisdn ? emu.msisdn.value : '' }; render();
+    };
+    $('#runAll').onclick = () => runMany(filteredCases());
+    const vr = $('#viewRun'); if (vr) vr.onclick = () => { view = { name: 'result' }; render(); };
+    const sl = $('#stopList'); if (sl) sl.onclick = () => { stopRun(); sl.disabled = true; sl.textContent = 'Đang dừng…'; };
+    const hr = $('#hideRunbar'); if (hr) hr.onclick = () => { runbarDismissed = true; render(); };
+    body.querySelectorAll('[data-showrun]').forEach((el) => el.onclick = (e) => {
+      e.stopPropagation(); view = { name: 'result', caseId: el.dataset.showrun }; render();
+    });
+    const saveSettings = () => store.set(K_SETTINGS, settings);
+    body.querySelectorAll('[data-grp]').forEach((el) => el.onclick = async (e) => {
+      if (e.target.closest('input')) return;
+      const k = el.dataset.grp;
+      settings.collapsed[k] = !settings.collapsed[k]; await saveSettings(); render();
+    });
+    body.querySelectorAll('[data-delgrp]').forEach((b) => b.onclick = async (e) => {
+      e.stopPropagation();
+      const k = b.dataset.delgrp;
+      const n = cases.filter((c) => inPath(c, k)).length;
+      if (b.dataset.confirm !== '1') { b.dataset.confirm = '1'; b.textContent = `Bấm lần nữa để xoá ${n} case`; b.classList.add('r'); return; }
+      cases = cases.filter((c) => !inPath(c, k));
+      for (const key of Object.keys(settings.collapsed)) if (key === k || key.startsWith(k + ' - ')) delete settings.collapsed[key];
+      await saveCases(); await saveSettings(); render(); toast(`Đã xoá thư mục (${n} case).`);
+    });
+    body.querySelectorAll('[data-rungrp]').forEach((b) => b.onclick = (e) => {
+      e.stopPropagation();
+      runMany(filteredCases().filter((c) => inPath(c, b.dataset.rungrp)));
+    });
+    body.querySelectorAll('[data-expgrp]').forEach((b) => b.onclick = (e) => {
+      e.stopPropagation();
+      const k = b.dataset.expgrp;
+      downloadJson(cases.filter((c) => inPath(c, k)).map((c) => ({ ...c, group: normGroup(c.group) })), `ussd-testcases-${fileSlug(k === NONE ? 'chua-phan-nhom' : k)}.json`);
+    });
+    body.querySelectorAll('[data-rngrp]').forEach((b) => b.onclick = (e) => {
+      e.stopPropagation(); renaming = b.dataset.rngrp; render();
+      const inp = $('#rnInput'); if (inp) { inp.focus(); inp.select(); }
+    });
+    const rn = $('#rnInput');
+    if (rn) {
+      const finish = async (save) => {
+        if (renaming === null) return;
+        const oldPath = rn.dataset.rnpath;
+        const parent = oldPath.includes(' - ') ? oldPath.slice(0, oldPath.lastIndexOf(' - ')) : '';
+        const newName = normGroup(rn.value);
+        renaming = null;
+        if (save && newName && newName !== lastSeg(oldPath)) {
+          const newPath = parent ? `${parent} - ${newName}` : newName;
+          for (const c of cases) {
+            if (!inPath(c, oldPath)) continue;
+            c.group = newPath + pathOf(c).slice(oldPath.length);
+          }
+          const col = {};
+          for (const [key, v] of Object.entries(settings.collapsed)) {
+            col[key === oldPath || key.startsWith(oldPath + ' - ') ? newPath + key.slice(oldPath.length) : key] = v;
+          }
+          settings.collapsed = col;
+          await saveCases(); await saveSettings(); toast('Đã đổi tên thư mục.');
+        }
+        render();
+      };
+      rn.onclick = (e) => e.stopPropagation();
+      rn.onkeydown = (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); }
+      };
+      rn.onblur = () => finish(true);
+    }
+    const ea = $('#expandAll'); if (ea) ea.onclick = async () => { settings.collapsed = {}; await saveSettings(); render(); };
+    const ca = $('#collapseAll'); if (ca) ca.onclick = async () => {
+      settings.collapsed = {}; for (const k of allPaths(buildTree(cases))) settings.collapsed[k] = true; await saveSettings(); render();
+    };
+    $('#vars').onclick = () => { view = { name: 'vars' }; render(); };
+    $('#help').onclick = () => { view = { name: 'help' }; render(); };
+    $('#vsOpen').onclick = () => openSearch();
+    $('#exp').onclick = () => {
+      downloadJson(cases.map((c) => ({ ...c, group: normGroup(c.group) })), `ussd-testcases-${new Date().toISOString().slice(0, 10)}.json`);
+    };
+    $('#imp').onclick = () => $('#file').click();
+    $('#file').onchange = async (e) => {
+      const f = e.target.files[0]; if (!f) return;
+      try {
+        const data = JSON.parse(await f.text());
+        const arr = (Array.isArray(data) ? data : [data]).filter((c) => c && Array.isArray(c.steps));
+        for (const c of arr) cases.push({ jira: '', msisdn: '', ...c, group: normGroup(c.group), id: uid() });
+        await saveCases(); render(); toast(`Đã import ${arr.length} case.`);
+      } catch (err) { errorMsg('File không hợp lệ: ' + err.message); }
+    };
+    const s = $('#search');
+    s.oninput = () => {
+      search = s.value; const pos = s.selectionStart; render();
+      const s2 = $('#search'); s2.focus(); s2.setSelectionRange(pos, pos);
+    };
+    $('#cont').onchange = async (e) => { settings.continueOnFail = e.target.checked; await store.set(K_SETTINGS, settings); };
+    body.querySelectorAll('[data-stop]').forEach((a) => a.addEventListener('click', (e) => e.stopPropagation()));
+    body.querySelectorAll('[data-open]').forEach((el) => el.onclick = () => { view = { name: 'edit', id: el.dataset.open }; render(); });
+    body.querySelectorAll('[data-run]').forEach((b) => b.onclick = (e) => { e.stopPropagation(); runMany(cases.filter((c) => c.id === b.dataset.run)); });
+    body.querySelectorAll('[data-dup]').forEach((b) => b.onclick = async (e) => {
+      e.stopPropagation();
+      const c = cases.find((x) => x.id === b.dataset.dup);
+      cases.push({ ...JSON.parse(JSON.stringify(c)), id: uid(), name: c.name + ' (copy)' }); await saveCases(); render();
+    });
+    body.querySelectorAll('[data-del]').forEach((b) => b.onclick = async (e) => {
+      e.stopPropagation();
+      if (b.dataset.confirm !== '1') { b.dataset.confirm = '1'; b.textContent = 'Bấm lần nữa để xoá'; b.classList.add('r'); return; }
+      cases = cases.filter((c) => c.id !== b.dataset.del); await saveCases(); render();
+    });
+  }
+
+  function renderEdit(body) {
+    const tc = cases.find((c) => c.id === view.id);
+    if (!tc) { view = { name: 'list' }; return render(); }
+    const groupNames = allPaths(buildTree(cases.filter((c) => normGroup(c.group)))).sort();
+    body.innerHTML = `
+      <label>Tên case</label><input class="f" id="name" value="${esc(tc.name)}">
+      <div class="row" style="margin-top:4px">
+        <div style="flex:1;min-width:150px"><label>Nhóm</label><input class="f" id="group" list="groups" value="${esc(tc.group || '')}" placeholder="vd Blackswan - FAQ (dấu - để tạo thư mục con)">
+          <datalist id="groups">${groupNames.map((g) => `<option value="${esc(g)}">`).join('')}</datalist></div>
+        <div style="flex:1;min-width:120px"><label>Mã Jira</label><input class="f" id="jira" value="${esc(tc.jira)}" placeholder="CORE-7339"></div>
+      </div>
+      <label>Ghi chú</label>
+      <textarea class="f note-in" id="note" rows="2" placeholder="vd Test xem màn FAQ có xử lý ngoại lệ khi bấm ngoài menu không">${esc(tc.note || '')}</textarea>
+      <label>Các bước</label>
+      <div class="muted" style="margin-bottom:6px">Phần thay đổi dùng <code>{số}</code> <code>{chữ}</code> <code>{bất kỳ}</code>. Dùng biến trong ô phím gửi: <code>#PIN</code> (khai báo ở tab Cấu hình).</div>
+      <div id="steps">${tc.steps.map((s, i) => `
+        <div class="step" data-i="${i}">
+          <div class="sh">
+            <b>${i + 1}.</b>
+            <input class="f" data-k="input" value="${esc(s.input)}" placeholder="Phím gửi">
+            <select class="f" data-k="mode" style="width:140px">${MODES.map(([v, t]) => `<option value="${v}" ${s.mode === v ? 'selected' : ''}>${t}</option>`).join('')}</select>
+            <button class="b" data-up="${i}">Lên</button>
+            <button class="b" data-rm="${i}">Xoá</button>
+          </div>
+          <textarea class="f" data-k="expect" placeholder="Màn hình mong đợi">${esc(s.expect)}</textarea>
+        </div>`).join('')}</div>
+      <div class="row">
+        <button class="b" id="add">+ Thêm bước</button>
+        <button class="b p" id="runThis" ${running ? 'disabled' : ''}>Run</button>
+        <button class="b" id="back">Danh sách</button>
+        <span class="kbd">Tự lưu · Esc: quay lại · Ctrl+Enter: chạy</span>
+        <span class="saved" id="saved"></span>
+      </div>`;
+    const collect = () => {
+      tc.name = $('#name').value.trim() || 'Case';
+      tc.group = normGroup($('#group').value);
+      tc.jira = $('#jira').value.trim();
+      tc.note = $('#note').value.trim();
+      tc.steps = [...body.querySelectorAll('.step')].map((el) => ({
+        input: el.querySelector('[data-k="input"]').value.trim(),
+        mode: el.querySelector('[data-k="mode"]').value,
+        expect: el.querySelector('[data-k="expect"]').value,
+      }));
+    };
+    const clean = () => { tc.steps = tc.steps.filter((s) => s.input); };
+    $('#add').onclick = () => {
+      collect(); tc.steps.push({ input: '', expect: '', mode: 'contains' }); saveCases(); render();
+      const inputs = body.querySelectorAll('[data-k="input"]'); if (inputs.length) inputs[inputs.length - 1].focus();
+    };
+    body.querySelectorAll('[data-rm]').forEach((b) => b.onclick = () => { collect(); tc.steps.splice(+b.dataset.rm, 1); saveCases(); render(); });
+    body.querySelectorAll('[data-up]').forEach((b) => b.onclick = () => {
+      collect(); const i = +b.dataset.up; if (i > 0) [tc.steps[i - 1], tc.steps[i]] = [tc.steps[i], tc.steps[i - 1]]; saveCases(); render();
+    });
+    let t = null;
+    const autosave = () => {
+      clearTimeout(t);
+      t = setTimeout(async () => {
+        collect(); await saveCases();
+        const sv = $('#saved'); if (sv) { sv.textContent = 'Đã lưu'; setTimeout(() => { if ($('#saved')) $('#saved').textContent = ''; }, 1200); }
+      }, 400);
+    };
+    body.oninput = autosave;
+    body.onchange = autosave;
+    leaveEdit = async () => { clearTimeout(t); collect(); clean(); await saveCases(); };
+    runEdit = async () => { await leaveEdit(); runMany([tc], { openResult: true }); };
+    $('#runThis').onclick = runEdit;
+    $('#back').onclick = async () => { await leaveEdit(); view = { name: 'list' }; render(); };
+  }
+
+  function actualHtml(r) {
+    if (r.actual === null) return '(không có phản hồi)';
+    const useDiff = !r.ok && r.mode !== 'not_contains' && r.mode !== 'any' && (r.mode === 'equals' || r.mode === 'regex' || hasPH(r.expect));
+    if (!useDiff) return esc(r.actual);
+    return diffLines(r.expect, r.actual, r.mode).map((l) => `<span class="${l.bad ? 'bad' : ''}">${esc(l.text) || '&nbsp;'}</span>`).join('');
+  }
+
+  function renderResult(body) {
+    const runsShown = view.caseId ? (lastRunById[view.caseId] ? [lastRunById[view.caseId]] : []) : lastRuns;
+    view.running = running && !view.caseId;
+    return renderRuns(body, runsShown);
+  }
+
+  function renderRuns(body, lastRuns) {
+    const total = lastRuns.length;
+    const passed = lastRuns.filter((r) => r.passed).length;
+    const failed = lastRuns.filter((r) => r.done && !r.passed && !r.stopped).length;
+    const stopped = lastRuns.filter((r) => r.stopped).length;
+    body.innerHTML = `
+      <div class="sum">
+        ${view.running ? '<span class="chip run">Đang chạy…</span>' : ''}
+        <span class="chip pass">${passed} PASS</span>
+        <span class="chip fail">${failed} FAIL</span>
+        ${stopped ? `<span class="chip stop">${stopped} đã dừng</span>` : ''}
+        <span class="muted">/ ${total} case</span>
+        <span style="margin-left:auto"></span>
+        ${view.running ? '<button class="b r" id="stop">Dừng</button>' : '<button class="b g" id="rerun">Chạy lại</button>'}
+      </div>
+      ${lastRuns.map((run, ri) => `
+        <div class="case ${run.stopped ? 'stopped' : (run.passed ? 'pass' : (run.done ? 'fail' : 'running'))}">
+          <div class="t">${esc(run.caseName)} ${jiraTag(run.jira)} ${run.stopped ? '<span class="st stop">Đã dừng</span>' : ''}</div>
+          ${(() => { const tc = cases.find((c) => c.id === run.caseId); return tc && tc.note ? `<div class="cnote">${esc(tc.note)}</div>` : ''; })()}
+          <div class="muted">TransId: ${esc(run.transId || '-')}</div>
+          ${run.error ? `<div class="err" style="margin-top:6px">${esc(run.error)}</div>` : ''}
+          ${run.results.map((r, si) => `
+            <div class="res ${r.ok ? (r.warn ? 'warn' : '') : 'bad'}">
+              <div class="rh" data-toggle="${ri}:${si}">
+                <b>Bước ${r.index}: gửi "${esc(r.input)}"</b><span class="muted">${r.ms} ms${r.actual !== null ? ` · ${r.actual.length} ký tự` : ''}</span>
+                <span class="chev">${r.open ? 'Thu gọn' : 'Xem chi tiết'}</span>
+              </div>
+              ${r.note ? `<div class="note">${esc(r.note)}${unresolvedVar(r.note) ? `<button class="b sm findvar" data-findvar="${esc(unresolvedVar(r.note))}" data-stop>Tìm trong kịch bản</button>` : ''}</div>` : ''}
+              ${r.warn ? `<div class="note w">${esc(r.warn)}</div>` : ''}
+              ${r.open ? `<div class="rd">
+                ${r.ok || r.mode === 'any' ? '' : `<div class="muted">Mong đợi (${esc(modeName(r.mode))}):</div><pre>${esc(r.expect)}</pre>`}
+                <div class="muted">Thực tế:</div><pre>${actualHtml(r)}</pre>
+              </div>` : ''}
+            </div>`).join('')}
+          ${run.done && !run.passed && !run.stopped && run.results.length ? `<div class="row" style="margin:8px 0 0"><button class="b p" data-bug="${ri}">Copy bug</button></div>` : ''}
+        </div>`).join('')}
+      <div class="row"><button class="b" id="back">Danh sách</button></div>`;
+    body.querySelectorAll('[data-stop]').forEach((a) => a.addEventListener('click', (e) => e.stopPropagation()));
+    body.querySelectorAll('[data-toggle]').forEach((el) => el.onclick = () => {
+      const [ri, si] = el.dataset.toggle.split(':').map(Number);
+      const r = lastRuns[ri].results[si]; r.open = !r.open; render();
+    });
+    body.querySelectorAll('[data-findvar]').forEach((b) => b.onclick = (e) => { e.stopPropagation(); openSearch(b.dataset.findvar); });
+    body.querySelectorAll('[data-bug]').forEach((b) => b.onclick = async () => {
+      const txt = bugText(lastRuns[+b.dataset.bug]);
+      if (await copyText(txt)) { b.textContent = 'Đã copy'; toast('Đã copy nội dung bug, dán vào Jira là xong.'); }
+      else showText('Không copy tự động được. Bấm Ctrl+C để copy:', txt);
+    });
+    const stop = $('#stop'); if (stop) stop.onclick = () => { stopRun(); stop.disabled = true; stop.textContent = 'Đang dừng…'; };
+    const rerun = $('#rerun'); if (rerun) rerun.onclick = () => runMany(lastRuns.map((r) => cases.find((c) => c.id === r.caseId)).filter(Boolean), { openResult: true });
+    $('#back').onclick = () => { view = { name: 'list' }; render(); };
+  }
+
+  function renderVars(body) {
+    const rows = envVars().map((v) => ({ ...v }));
+    // Mặc định luôn có MSISDN và PIN
+    if (!rows.some((v) => v.name === 'MSISDN')) rows.unshift({ name: 'MSISDN', value: '', secret: false });
+    if (!rows.some((v) => v.name === 'PIN')) rows.splice(1, 0, { name: 'PIN', value: '', secret: true });
+    const FIXED = ['MSISDN', 'PIN'];
+    const lim = limits();
+    const draw = () => {
+      body.innerHTML = `
+        <div class="muted" style="margin-bottom:8px">Cấu hình cho môi trường <b>${esc(HOST)}</b>, áp dụng cho mọi test case.
+          <b>MSISDN</b> được tự điền vào Emulator trước mỗi case. Các biến khác dùng trong bước bằng <code>#TÊN</code>, vd <code>#PIN</code>.</div>
+        <div class="row" style="gap:12px">
+          <div style="flex:1;min-width:160px"><label>Ngưỡng phản hồi chậm (giây)</label><input class="f" id="limSlow" type="number" min="1" step="0.5" value="${esc(lim.slowSec)}"></div>
+          <div style="flex:1;min-width:160px"><label>Số ký tự tối đa mỗi màn hình</label><input class="f" id="limChars" type="number" min="20" step="1" value="${esc(lim.maxChars)}"></div>
+        </div>
+        <div class="row" style="gap:12px">
+          <div style="flex:1;min-width:160px"><label>Độ trễ khi nhập (ms)</label><input class="f" id="limKey" type="number" min="0" step="50" value="${esc(lim.keyDelay)}" placeholder="${KEY_DELAY_MS}"></div>
+          <div style="flex:1;min-width:160px"></div>
+        </div>
+        <div class="muted" style="margin-bottom:6px">Thời gian chờ giữa mỗi phím được gõ và trước khi bấm Send. Để trống = mặc định ${KEY_DELAY_MS} ms. Tăng lên (vd 300) để nhìn rõ từng phím.</div>
+        <label>Biến</label>
+        <table class="v">
+          <tr class="muted"><td>Tên</td><td>Giá trị</td><td>Ẩn</td><td></td></tr>
+          ${rows.map((v, i) => {
+            const fixed = FIXED.includes(v.name);
+            return `<tr>
+              <td style="width:30%"><input class="f" data-n="${i}" value="${esc(v.name)}" placeholder="TÊN_BIẾN" ${fixed ? 'readonly style="background:#f6f8fa"' : ''}></td>
+              <td><input class="f" data-v="${i}" type="${v.secret ? 'password' : 'text'}" value="${esc(v.value)}" placeholder="${v.name === 'MSISDN' ? 'vd 630630633 (trống = giữ số trên Emulator)' : ''}"></td>
+              <td style="width:40px;text-align:center"><input type="checkbox" data-s="${i}" ${v.secret ? 'checked' : ''}></td>
+              <td style="width:50px">${fixed ? '' : `<button class="b" data-x="${i}">Xoá</button>`}</td></tr>`;
+          }).join('')}
+        </table>
+        <div class="row" style="margin-top:8px">
+          <button class="b" id="addVar">+ Thêm biến</button>
+          <button class="b p" id="saveVar">Lưu</button>
+          <button class="b" id="back">Danh sách</button>
+        </div>
+        <div class="muted">Tên biến gồm chữ in hoa, số, dấu gạch dưới. Biến "Ẩn" (vd PIN) hiện dạng ***; khi Record, PIN gõ tay tự đổi thành #PIN.</div>`;
+      // Đọc giá trị đang nhập trên màn hình vào rows (chỉ các dòng đang hiển thị)
+      const sync = () => {
+        lim.slowSec = Math.max(1, parseFloat($('#limSlow').value) || 5);
+        lim.maxChars = Math.max(20, parseInt($('#limChars').value, 10) || 182);
+        const kd = parseInt($('#limKey').value, 10); lim.keyDelay = Number.isFinite(kd) && kd >= 0 ? kd : KEY_DELAY_MS;
+        syncRows();
+      };
+      const syncRows = () => rows.forEach((v, i) => {
+        const n = body.querySelector(`[data-n="${i}"]`);
+        if (!n) return;
+        v.name = n.value.trim().toUpperCase().replace(/[^A-Z0-9_]/g, '');
+        v.value = body.querySelector(`[data-v="${i}"]`).value;
+        v.secret = body.querySelector(`[data-s="${i}"]`).checked;
+      });
+      body.querySelectorAll('[data-s]').forEach((c) => c.onchange = () => { sync(); draw(); });
+      body.querySelectorAll('[data-x]').forEach((b) => b.onclick = () => { sync(); rows.splice(+b.dataset.x, 1); draw(); });
+      $('#addVar').onclick = () => {
+        sync(); rows.push({ name: '', value: '', secret: false }); draw();
+        const last = body.querySelector(`[data-n="${rows.length - 1}"]`); if (last) last.focus();
+      };
+      $('#saveVar').onclick = async () => {
+        sync();
+        allVars[HOST] = rows.filter((v) => /^[A-Z][A-Z0-9_]*$/.test(v.name));
+        await store.set(K_VARS, allVars);
+        settings.limits[HOST] = { slowSec: lim.slowSec, maxChars: lim.maxChars, keyDelay: lim.keyDelay };
+        await store.set(K_SETTINGS, settings);
+        view = { name: 'list' }; render(); toast(`Đã lưu cấu hình cho ${HOST}.`);
+      };
+      $('#back').onclick = () => { view = { name: 'list' }; render(); };
+    };
+    draw();
+  }
+
+  function renderHelp(body) {
+    body.innerHTML = `
+      <ol class="help">
+        <li>Mở khung <b>Emulator</b> trên CMS trước khi dùng.</li>
+        <li><b>Record</b>: bấm tay trên Emulator, mỗi lần Send được ghi lại. Xong bấm <b>Dừng & lưu</b>.</li>
+        <li><b>Thư mục</b>: ô Nhóm dùng dấu <code>-</code> để phân cấp, vd <code>Blackswan - FAQ</code> là thư mục FAQ nằm trong Blackswan. Mỗi thư mục có Run, Đổi tên, Export, Xoá (áp dụng cho cả thư mục con).</li>
+        <li>Bấm vào một case để xem và sửa. Bấm <b>Run</b> để chạy, <b>Chạy tất cả</b> để chạy các case đang hiển thị.</li>
+        <li>Kiểu so: <b>chứa</b>, <b>khớp chính xác</b>, <b>không chứa</b>, <b>regex</b>, <b>không kiểm</b>.</li>
+        <li>Phần thay đổi trong màn hình: <code>{số}</code> (số, vd 65,200), <code>{chữ}</code> (một từ, không được trống), <code>{bất kỳ}</code> (gì cũng được).</li>
+        <li><b>Cấu hình</b>: mỗi môi trường một bảng biến dùng chung cho mọi case. <b>MSISDN</b> tự điền vào Emulator trước mỗi case; <b>PIN</b> và biến khác dùng trong bước bằng <code>#PIN</code>, <code>#TÊN</code>.</li>
+        <li>Kết quả: xanh là đúng, đỏ là sai, vàng là phản hồi chậm (ngưỡng đặt ở tab Cấu hình). Dòng khác mong đợi được tô đỏ. Bấm vào một bước để xem chi tiết.</li>
+        <li>Luật chung luôn bật: báo sai nếu màn hình chỉ có "Success", báo bảo trì/timeout, còn biến chưa thay giá trị (vd <code>#MENU_NAME</code>), dấu nháy bị nhân đôi, lỗi font, menu có lựa chọn trùng nhau, số sai định dạng (vd <code>11,,951</code>), hoặc màn hình vượt giới hạn ký tự (dài quá ngưỡng hoặc bị cắt thành "...").</li>
+        <li><b>Tìm biến</b> (Ctrl+Shift+F): gõ tên biến, các node trong kịch bản đang mở có dùng biến đó được chiếu sáng, phần còn lại làm mờ. Nhãn <b>Gán</b> (<code>#VAR:</code>, <code>ctx.put</code>), <b>Dùng</b> (<code>#VAR</code>), <b>Rẽ</b> (<code>?VAR</code>). Bấm một dòng hoặc Enter / Shift+Enter để nhảy node. Ô tìm trống thì liệt kê biến được dùng mà không node nào gán. Chỉ đọc, không sửa graph. Tắt bằng Esc hoặc ✕.</li>
+        <li>Mã Jira bấm được để mở ticket. Nhãn PASS/FAIL ở danh sách là kết quả lần chạy gần nhất.</li>
+        <li><b>Copy bug</b>: copy nội dung theo format Jira, dán thẳng lên Jira.</li>
+        <li><b>Export / Import</b>: sao lưu và chia sẻ bộ test case.</li>
+        <li>Trang sửa case tự lưu. Phím tắt: <b>Esc</b> quay lại danh sách, <b>Ctrl+Enter</b> chạy case đang sửa.</li>
+        <li>Kéo thanh tiêu đề để di chuyển panel, kéo góc dưới bên phải để đổi kích thước. <b>Đặt lại</b> để về mặc định.</li>
+      </ol>
+      <div class="row" style="margin-top:10px"><button class="b" id="back">Danh sách</button></div>`;
+    $('#back').onclick = () => { view = { name: 'list' }; render(); };
+  }
+
+
+  // ---------- Tìm biến trong kịch bản (phần đọc graph nằm ở graph.js, chạy trong trang) ----------
+  const vs = {
+    text: '',          // chữ đang gõ trong ô tìm
+    active: false,     // đang có highlight trên graph
+    available: null,   // trang hiện tại có graph không (null = chưa hỏi)
+    nodes: 0, orphans: [], result: null, error: '',
+  };
+  let vsTimer = null;
+  const unresolvedVar = (note) => { const m = /biến chưa được thay giá trị "#([A-Za-z0-9_]+\$?)"/.exec(note || ''); return m ? m[1] : ''; };
+  const vsSend = (op, extra = {}) => window.postMessage({ __ussdDT: 'cmd', op, ...extra }, '*');
+  const panelRect = () => {
+    if ($('#panel').hidden) return null;
+    const r = $('#panel').getBoundingClientRect();
+    return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+  };
+  function vsSearch(q) {
+    vs.text = q;
+    const t = String(q || '').trim();
+    if (!t) { vsSend('off'); vs.active = false; vs.result = null; vsSend('status'); updateChips(); render(); return; }
+    vsSend('search', { q: t, contains: !!settings.vsContains, dim: settings.vsDim !== false, avoid: panelRect() });
+  }
+  function vsOff() {
+    vsSend('off');
+    vs.active = false; vs.result = null; vs.text = '';
+    updateChips();
+    if (view.name === 'search') { vsSend('status'); render(); }
+  }
+  function openSearch(q) {
+    $('#panel').hidden = false;
+    view = { name: 'search' };
+    if (typeof q === 'string') vs.text = q;
+    render();
+    vsSend('status');
+    if (typeof q === 'string' && q) vsSearch(q);
+    setTimeout(() => { const i = $('#sq'); if (i) { i.focus(); i.select(); } }, 0);
+    updateChips();
+  }
+  function updateChips() {
+    const on = vs.active && vs.result;
+    const label = on ? `Đang tìm: ${vs.result.q}` : '';
+    $('#schip').hidden = !(on && $('#panel').hidden);
+    $('#schipOpen').textContent = label;
+    $('#hchip').hidden = !(on && view.name !== 'search');
+    $('#hchipQ').textContent = label;
+    $('#hchipQ').title = label;
+  }
+  $('#schipOpen').onclick = () => openSearch();
+  $('#schipOff').onclick = () => vsOff();
+  $('#hchipQ').onclick = () => openSearch();
+  $('#hchip').style.cursor = 'pointer';
+  $('#hchipOff').onclick = (e) => { e.stopPropagation(); vsOff(); };
+
+  window.addEventListener('message', (ev) => {
+    if (ev.source !== window || !ev.data || ev.data.__ussdDT !== 'res') return;
+    const m = ev.data;
+    if (m.type === 'status') {
+      vs.available = m.available; vs.nodes = m.nodes; vs.orphans = m.orphans || [];
+      if (!m.available) { vs.active = false; vs.result = null; }
+    } else if (m.type === 'result') {
+      vs.active = true; vs.result = m; vs.error = ''; vs.available = true;
+    } else if (m.type === 'off') {
+      vs.active = false; vs.result = null;
+      if (m.reason === 'nav') { vs.available = null; if (view.name === 'search') vsSend('status'); }
+    } else if (m.type === 'error') {
+      vs.error = m.message;
+    }
+    updateChips();
+    if (view.name === 'search') render();
+  });
+
+  const ROLE_NAME = { set: 'Gán', use: 'Dùng', route: 'Rẽ', contains: 'Chứa' };
+  function markSnip(sn, q, contains) {
+    const t = esc(sn);
+    const name = String(q).trim().replace(/^[#?]/, '').replace(/\$$/, '');
+    const needle = contains ? String(q).trim() : name;
+    if (!needle) return t;
+    const en = esc(needle).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return t.replace(new RegExp(en, 'g'), (x) => `<mark>${x}</mark>`);
+  }
+
+  function renderSearch(body) {
+    const r = vs.result;
+    const q = vs.text;
+    let main = '';
+    if (vs.available === false) {
+      main = `<div class="muted" style="margin-top:10px">Không thấy kịch bản trên trang này. Mở một kịch bản (Config USSD → Edit) rồi bấm <b>Thử lại</b>.</div>
+        <div class="row" style="margin-top:8px"><button class="b" id="vsRetry">Thử lại</button></div>`;
+    } else if (vs.available === null && !r) {
+      main = '<div class="muted" style="margin-top:10px">Đang đọc kịch bản…</div>';
+    } else if (!String(q).trim()) {
+      const o = vs.orphans;
+      main = `<div class="vsec">Biến được dùng nhưng không có node nào gán trong kịch bản này (${o.length})</div>
+        ${o.length ? o.map((x) => `<div class="vrow" data-vsq="${esc(x.name)}"><span class="vid">#${esc(x.name)}</span><span class="muted">node ${esc(x.nodes.join(', '))}</span></div>`).join('')
+          : '<div class="muted">Không có. Mọi biến dùng trong kịch bản đều được gán ở đâu đó trong kịch bản.</div>'}
+        <div class="muted" style="margin-top:8px">Danh sách này có thể gồm cả biến được gán từ Load field của API, từ kết quả login, hoặc từ kịch bản khác. Bấm một biến để xem nó nằm ở đâu.</div>`;
+    } else if (r) {
+      const c = r.counts;
+      const noSet = !r.contains && r.hits.length && !c.set;
+      const sumTxt = r.contains
+        ? `${r.hits.length} node · ${c.contains} chỗ chứa`
+        : `${r.hits.length} node · ${c.set} gán · ${c.use} dùng · ${c.route} rẽ`;
+      const rows = [];
+      r.hits.forEach((h, k) => h.roles.forEach((ro) => rows.push({ k, key: h.key, role: ro.role, snip: ro.snip })));
+      const sec = (role) => {
+        const list = rows.filter((x) => x.role === role);
+        return `<div class="vsec">${ROLE_NAME[role]} (${list.length})</div>
+          ${list.length ? list.map((x) => `<div class="vrow ${x.k === r.cur ? 'cur' : ''}" data-vsgo="${x.k}" title="Bấm để nhảy tới node ${esc(x.key)}">
+              <span class="vid">ID ${esc(x.key)}</span><span class="vsn">${markSnip(x.snip, r.q, r.contains)}</span></div>`).join('')
+            : `<div class="muted" style="padding:2px 8px">${role === 'set' ? 'Không có node nào gán biến này' : 'Không có'}</div>`}`;
+      };
+      main = r.hits.length ? `
+        <div class="vsum ${noSet ? 'warn' : ''}">${esc(sumTxt)}</div>
+        ${noSet ? '<div class="note w" style="margin:-4px 0 6px">Không node nào gán biến này trong kịch bản đang mở. Có thể nó đến từ Load field của API, từ kịch bản khác, hoặc chưa được gán (lỗi).</div>' : ''}
+        <div class="vnav"><button class="b sm" id="vsPrev" title="Shift+Enter">‹ Trước</button><span class="muted">Node ${r.cur + 1}/${r.hits.length} · ID ${esc(r.hits[r.cur].key)}</span><button class="b sm" id="vsNext" title="Enter">Sau ›</button></div>
+        ${r.covered ? '<div class="note w" style="margin-top:4px">Node này nằm sát mép kịch bản nên đang bị panel che. Kéo panel sang bên hoặc bấm – để thu nhỏ.</div>' : ''}
+        ${r.contains ? sec('contains') : sec('set') + sec('use') + sec('route')}`
+        : `<div class="vsum warn">Không có node nào ${r.contains ? 'chứa chuỗi' : 'dùng biến'} "${esc(r.q)}"</div>
+           ${r.suggestions && r.suggestions.length ? `<div class="vsec">Có phải bạn tìm</div>
+             ${r.suggestions.map((x) => `<div class="vrow" data-vsq="${esc(x.name)}"><span class="vid">#${esc(x.name)}</span><span class="muted">node ${esc(x.nodes.join(', '))}</span></div>`).join('')}` : ''}
+           ${r.contains ? '' : '<div class="muted" style="margin-top:6px">Tìm theo tên API, mã lỗi hoặc câu chữ trên màn hình thì tích <b>Chứa chuỗi</b>.</div>'}`;
+    } else {
+      main = '<div class="muted" style="margin-top:10px">Đang tìm…</div>';
+    }
+    // Ô tìm và hai ô tích chỉ dựng một lần; khi có kết quả mới chỉ vẽ lại phần bên dưới để không làm mất chữ đang gõ
+    if (!body.querySelector('#sq') || !body.querySelector('#vsMain')) {
+      body.innerHTML = `
+        <div class="row" style="margin-bottom:4px">
+          <input class="f" id="sq" placeholder="Tên biến, vd MISSING_AMOUNT hoặc #PIN" value="${esc(q)}" style="flex:1" autocomplete="off" spellcheck="false">
+          <button class="b" id="vsClear" title="Tắt tìm (Esc)" aria-label="Tắt tìm">✕</button>
+        </div>
+        <div class="row" style="gap:14px">
+          <label class="inline"><input type="checkbox" id="vsContains" ${settings.vsContains ? 'checked' : ''}> Chứa chuỗi</label>
+          <label class="inline"><input type="checkbox" id="vsDim" ${settings.vsDim !== false ? 'checked' : ''}> Làm mờ node khác</label>
+          <span class="kbd" style="margin-left:auto">Enter: node sau · Shift+Enter: node trước · Esc: tắt</span>
+        </div>
+        <div id="vsMain"></div>
+        <div class="row" style="margin-top:12px"><button class="b" id="back">Danh sách</button></div>`;
+      const input = $('#sq');
+      input.oninput = () => { vs.text = input.value; clearTimeout(vsTimer); vsTimer = setTimeout(() => vsSearch(input.value), 180); };
+      input.onkeydown = (e) => {
+        if (e.key !== 'Enter') return;
+        e.preventDefault();
+        clearTimeout(vsTimer);
+        const cur = vs.result;
+        if (!cur || cur.q !== input.value.trim()) { vsSearch(input.value); return; }
+        if (cur.hits.length) vsSend('go', { k: cur.cur + (e.shiftKey ? -1 : 1), avoid: panelRect() });
+      };
+      $('#vsClear').onclick = () => vsOff();
+      $('#vsContains').onchange = async (e) => { settings.vsContains = e.target.checked; await store.set(K_SETTINGS, settings); if (vs.text.trim()) vsSearch(vs.text); };
+      $('#vsDim').onchange = async (e) => { settings.vsDim = e.target.checked; await store.set(K_SETTINGS, settings); if (vs.text.trim()) vsSearch(vs.text); };
+      $('#back').onclick = () => { view = { name: 'list' }; render(); };
+    } else if ($('#sq').value !== q && shadow.activeElement !== $('#sq')) {
+      $('#sq').value = q; // đổi từ bên ngoài (bấm gợi ý, mở từ kết quả test)
+    }
+    const mainEl = $('#vsMain');
+    mainEl.innerHTML = `${vs.error ? `<div class="err">${esc(vs.error)}</div>` : ''}${main}`;
+    const rt = $('#vsRetry'); if (rt) rt.onclick = () => { vs.available = null; render(); vsSend('status'); };
+    const pv = $('#vsPrev'); if (pv) pv.onclick = () => vsSend('go', { k: r.cur - 1, avoid: panelRect() });
+    const nx = $('#vsNext'); if (nx) nx.onclick = () => vsSend('go', { k: r.cur + 1, avoid: panelRect() });
+    mainEl.querySelectorAll('[data-vsgo]').forEach((el) => el.onclick = () => vsSend('go', { k: +el.dataset.vsgo, avoid: panelRect() }));
+    mainEl.querySelectorAll('[data-vsq]').forEach((el) => el.onclick = () => { vs.text = el.dataset.vsq; $('#sq').value = vs.text; vsSearch(vs.text); });
+  }
+
+  function setFab(state) {
+    const f = $('#fab');
+    f.classList.remove('pass', 'fail', 'running');
+    if (state) f.classList.add(state);
+  }
+
+  function stopRun() { abortRun = true; cancelAllWaits(); }
+
+  // openResult: mở màn kết quả (khi chạy từ trang sửa / Chạy lại); mặc định ở lại danh sách
+  async function runMany(list, opts = {}) {
+    if (!list.length || running) return;
+    running = true; abortRun = false; runbarDismissed = false;
+    runInfo = { total: list.length, doneCount: 0, currentId: list[0].id };
+    lastRuns = list.map((tc) => ({ caseId: tc.id, caseName: tc.name, jira: tc.jira, results: [], done: false, passed: false, transId: '' }));
+    if (opts.openResult) view = { name: 'result' };
+    setFab('running'); render();
+    for (let i = 0; i < list.length; i++) {
+      runInfo.currentId = list[i].id;
+      if (abortRun) { lastRuns[i] = { ...lastRuns[i], done: true, stopped: true }; continue; }
+      render();
+      try {
+        const run = await runCase(list[i], (results) => { lastRuns[i].results = results.slice(); if (view.name === 'result') render(); });
+        lastRuns[i] = { ...run, done: true };
+      } catch (e) {
+        lastRuns[i] = abortRun
+          ? { ...lastRuns[i], done: true, passed: false, stopped: true }
+          : { ...lastRuns[i], done: true, passed: false, error: e.message };
+      }
+      const tc = cases.find((c) => c.id === list[i].id);
+      if (tc && !lastRuns[i].stopped) { tc.last = { passed: lastRuns[i].passed, at: Date.now() }; lastRunById[tc.id] = lastRuns[i]; }
+      runInfo.doneCount = i + 1;
+      render();
+    }
+    await saveCases();
+    running = false; runInfo = null;
+    const anyFail = lastRuns.some((r) => r.done && !r.passed && !r.stopped);
+    setFab(anyFail ? 'fail' : (lastRuns.every((r) => r.passed) ? 'pass' : ''));
+    render();
+  }
+
+  // ---------- Phím tắt ----------
+  let leaveEdit = null;
+  let runEdit = null;
+  let runbarDismissed = false;
+  window.addEventListener('keydown', async (e) => {
+    // Chỉ xử lý khi đang thao tác trong panel, hoặc không có ô nào của trang CMS đang được gõ
+    const inPanel = e.composedPath().includes(host);
+    const pageTyping = !inPanel && document.activeElement && (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName) || document.activeElement.isContentEditable);
+    if (pageTyping) return;
+    if (e.key === 'Escape' && (e.composedPath()[0] || {}).id === 'rnInput') return; // ô đổi tên thư mục tự xử lý Esc
+    // Ctrl+Shift+F: mở thẳng màn Tìm biến
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'F' || e.key === 'f' || e.code === 'KeyF')) {
+      e.preventDefault(); e.stopPropagation(); openSearch(); return;
+    }
+    // Esc tắt tìm trước tiên: khi đang ở panel, hoặc đang đứng trên graph / trang (không ở hộp thoại của CMS)
+    if (e.key === 'Escape' && vs.active && !shadow.querySelector('.modal')) {
+      const ae = document.activeElement;
+      const onGraph = !ae || ae === document.body || ae.tagName === 'CANVAS';
+      if (inPanel || onGraph) { e.preventDefault(); vsOff(); return; }
+    }
+    if ($('#panel').hidden) return;
+    if (e.key === 'Escape') {
+      if (shadow.querySelector('.modal')) { shadow.querySelector('.modal').remove(); return; }
+      if (recording || view.name === 'list') return;
+      if (view.name === 'edit' && leaveEdit) await leaveEdit();
+      view = { name: 'list' }; render(); updateChips();
+    } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && view.name === 'edit' && runEdit && !running) {
+      e.preventDefault(); runEdit();
+    }
+  }, true); // capture: GoJS chặn phím trên canvas, nghe ở pha capture để vẫn nhận được Esc
+
+  // ---------- Kéo di chuyển & đổi kích thước panel ----------
+  const panelEl = $('#panel');
+  const DEFAULT_POS = () => ({ width: 600, height: Math.round(window.innerHeight * 0.82), left: 16, top: Math.max(8, window.innerHeight - Math.round(window.innerHeight * 0.82) - 64) });
+  function applyPos(p) {
+    const w = Math.min(Math.max(380, p.width), window.innerWidth - 8);
+    const h = Math.min(Math.max(300, p.height), window.innerHeight - 8);
+    const left = Math.min(Math.max(0, p.left), window.innerWidth - 120);
+    const top = Math.min(Math.max(0, p.top), window.innerHeight - 40);
+    Object.assign(panelEl.style, { width: w + 'px', height: h + 'px', left: left + 'px', top: top + 'px' });
+  }
+  const currentPos = () => {
+    const r = panelEl.getBoundingClientRect();
+    return { left: Math.round(r.left), top: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) };
+  };
+  let posTimer = null;
+  const savePos = () => { clearTimeout(posTimer); posTimer = setTimeout(() => { settings.panel = currentPos(); store.set(K_SETTINGS, settings); }, 300); };
+  $('.hd').addEventListener('mousedown', (e) => {
+    if (e.button !== 0 || e.target.closest('button')) return;
+    e.preventDefault();
+    const start = currentPos();
+    const sx = e.clientX; const sy = e.clientY;
+    const move = (ev) => applyPos({ ...start, left: start.left + ev.clientX - sx, top: start.top + ev.clientY - sy });
+    const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); savePos(); };
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
+  });
+  new ResizeObserver(() => { if (!panelEl.hidden) savePos(); }).observe(panelEl);
+  window.addEventListener('resize', () => applyPos(currentPos()));
+  $('#resetPos').onclick = () => { applyPos(DEFAULT_POS()); savePos(); };
+
+  (async () => {
+    cases = await store.get(K_CASES, []);
+    allVars = await store.get(K_VARS, {});
+    settings = { ...settings, ...(await store.get(K_SETTINGS, {})) };
+    applyPos(settings.panel || DEFAULT_POS());
+    render();
+  })();
+})();

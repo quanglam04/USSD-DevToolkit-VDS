@@ -1,0 +1,61 @@
+{
+  "manifest_version": 3,
+  "name": "USSD DevToolkit",
+  "version": "0.9.0",
+  "description": "Bộ công cụ cho USSD trên CMS: tự động bấm Emulator, so kết quả, sinh nội dung bug, tìm biến trong kịch bản.",
+  "permissions": [
+    "storage",
+    "clipboardWrite"
+  ],
+  "host_permissions": [
+    "*://*.kdqt.vn/*",
+    "*://*.halopesa.co.tz/*",
+    "*://*.halopesa.tz/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "*://*.kdqt.vn/*ussdapp-cms-fe/*",
+        "*://*.halopesa.co.tz/*ussdapp-cms-fe/*",
+        "*://*.halopesa.tz/*ussdapp-cms-fe/*"
+      ],
+      "js": [
+        "hook.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN",
+      "all_frames": false
+    },
+    {
+      "matches": [
+        "*://*.kdqt.vn/*ussdapp-cms-fe/*",
+        "*://*.halopesa.co.tz/*ussdapp-cms-fe/*",
+        "*://*.halopesa.tz/*ussdapp-cms-fe/*"
+      ],
+      "js": [
+        "graph.js"
+      ],
+      "run_at": "document_idle",
+      "world": "MAIN",
+      "all_frames": false
+    },
+    {
+      "matches": [
+        "*://*.kdqt.vn/*ussdapp-cms-fe/*",
+        "*://*.halopesa.co.tz/*ussdapp-cms-fe/*",
+        "*://*.halopesa.tz/*ussdapp-cms-fe/*"
+      ],
+      "js": [
+        "panel.js"
+      ],
+      "run_at": "document_idle",
+      "all_frames": false
+    }
+  ],
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "ussd-autotest@kdqt.local",
+      "strict_min_version": "128.0"
+    }
+  }
+}

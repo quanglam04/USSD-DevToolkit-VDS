@@ -1,0 +1,44 @@
+# USSD DevToolkit (extension, bản 0.9.0)
+
+Bộ công cụ cho USSD trên CMS (trước đây tên là USSD Auto Test):
+- **Auto test**: tự bấm Emulator, so màn hình trả về với kết quả mong đợi, đánh dấu từng bước đúng/sai và sinh nội dung bug theo format Jira.
+- **Tìm biến** (Ctrl+Shift+F): chiếu sáng các node trong kịch bản đang mở có gán / dùng / rẽ theo một biến; liệt kê biến được dùng mà không node nào gán.
+
+Extension không sửa code CMS và không sửa kịch bản: phần tìm biến chỉ đọc graph và vẽ một lớp phủ riêng lên trên.
+
+Chạy được trên các môi trường:
+
+| Môi trường | Domain |
+|---|---|
+| Staging | `*.kdqt.vn` |
+| Sandbox | `*.halopesa.co.tz` |
+| UAT | `*.halopesa.tz` |
+
+## Tải về
+Vào mục **Releases** của repo, tải file `ussd-devtoolkit-vX.Y.Z.zip` của bản mới nhất rồi giải nén. Danh sách thay đổi xem ở `CHANGELOG.md`.
+
+## Cài đặt
+
+**Firefox (bản 128 trở lên)**
+1. Giải nén file zip.
+2. Mở `about:debugging#/runtime/this-firefox`, bấm **Load Temporary Add-on…**, chọn file `manifest.json`.
+3. Mở `about:addons`, vào **USSD DevToolkit → Permissions**, bật quyền cho các domain ở bảng trên.
+4. Tải lại (F5) trang CMS.
+
+Add-on dạng tạm sẽ bị gỡ khi tắt Firefox, nên mở lại trình duyệt thì phải làm lại bước 2.
+Test case và biến vẫn được giữ lại, vì extension lưu thêm một bản vào localStorage của trang CMS.
+
+**Chrome / Edge / Cốc Cốc**
+1. Mở `chrome://extensions`, bật **Developer mode**.
+2. Bấm **Load unpacked**, chọn thư mục đã giải nén.
+3. Tải lại (F5) trang CMS.
+
+## Sử dụng
+Mở nút **DevToolkit** (góc dưới bên trái), rồi bấm **Chú thích** để xem hướng dẫn ngắn.
+
+## Cập nhật lên bản mới
+Bản 0.9.0 thêm file `graph.js`, nên phải giải nén đủ cả thư mục. Test case và cấu hình cũ vẫn giữ nguyên.
+
+1. Giải nén đè lên thư mục cũ.
+2. Firefox: bấm **Reload** trong `about:debugging`. Chrome: bấm nút ↻ trong `chrome://extensions`.
+3. Tải lại (F5) trang CMS.
