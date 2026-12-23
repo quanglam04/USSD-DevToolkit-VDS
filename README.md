@@ -42,3 +42,11 @@ Bản 0.9.0 thêm file `graph.js`, nên phải giải nén đủ cả thư mục
 1. Giải nén đè lên thư mục cũ.
 2. Firefox: bấm **Reload** trong `about:debugging`. Chrome: bấm nút ↻ trong `chrome://extensions`.
 3. Tải lại (F5) trang CMS.
+
+## Phát hành bản mới (cho người bảo trì)
+1. Tạo nhánh `release/vX.Y.Z` từ `main`.
+2. Sửa code, tăng `version` trong `manifest.json`, thêm mục `## X.Y.Z` ở đầu `CHANGELOG.md`.
+3. Mở Pull Request vào `main`. GitHub Actions kiểm tra version đã có mục trong CHANGELOG chưa.
+4. Merge PR. GitHub Actions tự tạo tag `vX.Y.Z` và Release kèm file `ussd-devtoolkit-vX.Y.Z.zip`.
+
+Theo dõi bản mới: bấm **Watch → Custom → Releases** trên repo.
