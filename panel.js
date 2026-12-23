@@ -1289,11 +1289,27 @@
   const fmtTime = (t) => new Date(t).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
   const firstLine = (t) => String(t || '').split('\n').map((x) => x.trim()).find(Boolean) || '';
 
-  function openCompare() {
+  // Hai ô dùng chung mọi tab: luôn đọc lại từ bộ nhớ trước khi hiển thị hay ghi,
+  // để tab mở từ trước không cầm bản cũ rồi ghi đè ô vừa chụp ở tab khác
+  const snapId = (x) => (x ? `${x.host}|${x.sid}|${x.at}` : '');
+  async function cmpSync() {
+    const saved = (await store.get(K_COMPARE, {})) || {};
+    const src = saved.src || null, dst = saved.dst || null;
+    const changed = snapId(src) !== snapId(cmp.src) || snapId(dst) !== snapId(cmp.dst);
+    cmp.src = src; cmp.dst = dst;
+    if (changed) cmpReset();
+    return changed;
+  }
+  async function openCompare() {
     $('#panel').hidden = false;
     view = { name: 'compare' };
+    await cmpSync();
     render(); updateChips();
   }
+  // Tab khác vừa chụp / xoá / đổi chỗ → cập nhật ngay
+  const onCompareStored = async () => { if (await cmpSync() && view.name === 'compare') render(); };
+  try { chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && ch[K_COMPARE]) onCompareStored(); }); } catch (e) { /* không có chrome.storage */ }
+  window.addEventListener('storage', (e) => { if (e.key === K_COMPARE) onCompareStored(); });
   function cmpSnap(slot) {
     cmp.pending = slot; cmp.error = '';
     render();
@@ -1302,6 +1318,7 @@
   async function cmpOnSnapshot(m) {
     cmp.pending = '';
     if (!m.snap) { cmp.error = m.error || 'Không chụp được kịch bản.'; render(); return; }
+    await cmpSync();
     cmp[m.slot] = m.snap;
     cmpReset();
     await saveCompare();
@@ -1521,11 +1538,11 @@
       <div class="row" style="margin-top:12px"><button class="b" id="back">Danh sách</button></div>`;
 
     body.querySelectorAll('[data-snap]').forEach((b) => b.onclick = () => cmpSnap(b.dataset.snap));
-    body.querySelectorAll('[data-clear]').forEach((b) => b.onclick = async () => { cmp[b.dataset.clear] = null; cmpReset(); await saveCompare(); render(); });
-    $('#cmpSwap').onclick = async () => { [cmp.src, cmp.dst] = [cmp.dst, cmp.src]; cmpReset(); await saveCompare(); render(); };
+    body.querySelectorAll('[data-clear]').forEach((b) => b.onclick = async () => { await cmpSync(); cmp[b.dataset.clear] = null; cmpReset(); await saveCompare(); render(); });
+    $('#cmpSwap').onclick = async () => { await cmpSync(); [cmp.src, cmp.dst] = [cmp.dst, cmp.src]; cmpReset(); await saveCompare(); render(); };
     $('#cmpPos').onchange = async (e) => { settings.cmpIgnorePos = e.target.checked; await store.set(K_SETTINGS, settings); if (cmp.result) cmpRun(); };
     $('#cmpWs').onchange = async (e) => { settings.cmpIgnoreWs = e.target.checked; await store.set(K_SETTINGS, settings); if (cmp.result) cmpRun(); };
-    $('#cmpRun').onclick = () => cmpRun();
+    $('#cmpRun').onclick = async () => { if (await cmpSync()) { render(); toast('Ô Nguồn/Đích vừa được cập nhật từ tab khác, kiểm tra lại rồi bấm Đối chiếu.'); return; } cmpRun(); };
     const y = $('#cmpYes'); if (y) y.onclick = () => { cmp.confirmName = true; cmpRun(); };
     const n = $('#cmpNo'); if (n) n.onclick = () => { cmp.confirmName = false; render(); };
     const cp = $('#cmpCopy'); if (cp) cp.onclick = async () => {

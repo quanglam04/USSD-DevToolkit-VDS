@@ -4,7 +4,7 @@
 - Thêm **So sánh kịch bản** (nút **So sánh**): hai ô **Nguồn** / **Đích**, bấm để chụp kịch bản đang mở, đủ hai ô thì **Đối chiếu**.
   - Báo node **sửa** (so từng dòng nội dung và các thuộc tính), **thêm**, **xoá**; cạnh **đổi nhãn**, **đổi đích**, thêm, xoá.
   - Node xoá và node thêm có nội dung gần giống nhau được ghi chú "có thể là cùng một node nhưng khác ID" (chưa đồng bộ giữa môi trường).
-  - Hai ô được giữ khi F5, chuyển trang hay đổi môi trường: chụp Nguồn ở staging, sang UAT chụp Đích là so được.
+  - Hai ô dùng chung mọi tab và mọi môi trường, cập nhật ngay khi tab khác chụp: chụp Nguồn ở tab staging, sang tab UAT chụp Đích là so được.
   - Mặc định bỏ qua thay đổi vị trí node và khoảng trắng thừa (tắt được).
   - Kịch bản đang mở là bản Đích thì thay đổi được tô lên graph: xanh là thêm, cam là sửa, đỏ nét đứt là node đã xoá (vẽ ở vị trí cũ), tím là cạnh đổi. Nhảy qua từng thay đổi bằng Trước / Sau, tắt bằng Esc.
   - Cảnh báo khi hai bản có tên kịch bản khác nhau.
