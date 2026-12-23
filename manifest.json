@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "USSD DevToolkit",
-  "version": "0.10.1",
+  "version": "0.11.0",
   "description": "Bộ công cụ cho USSD trên CMS: tự động bấm Emulator, so kết quả, sinh nội dung bug, tìm biến và so sánh kịch bản.",
   "permissions": [
     "storage",

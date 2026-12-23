@@ -8,6 +8,8 @@
   const K_VARS = 'ussdAutoTest.vars';
   const K_SETTINGS = 'ussdAutoTest.settings';
   const K_COMPARE = 'ussdAutoTest.compare';
+  // Số version đọc thẳng từ manifest.json để header luôn đúng bản đang cài
+  const APP_VERSION = (() => { try { return chrome.runtime.getManifest().version; } catch (e) { return ''; } })();
   const RESP_TIMEOUT_MS = 30000;
   const KEY_DELAY_MS = 40;
   const GLOBAL_BAD = ['System is under maintenance', 'Timeout Error', 'Muda umekwisha'];
@@ -404,6 +406,7 @@
     .hd { cursor: move; display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid #fde3cf;
       background: linear-gradient(90deg, #fff4e6, #fffaf5); }
     .hd b { flex: 1; font-size: 14px; color: #9a3412; }
+    .hd .ver { font-size: 11px; font-weight: 600; color: #c2410c; background: #fff; border: 1px solid #fed7aa; padding: 1px 6px; border-radius: 8px; margin-left: 4px; vertical-align: 1px; }
     .env { font-size: 11px; background: #fff; border: 1px solid #fed7aa; color: #9a3412; padding: 2px 8px; border-radius: 10px; }
     .body { flex: 1; overflow: auto; padding: 12px; position: relative; background: #fcfcfd; }
     .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 8px; }
@@ -543,7 +546,7 @@
   <button class="fab" id="fab"><span class="dot"></span>DevToolkit</button>
   <div class="schip" id="schip" hidden><button id="schipOpen" title="Mở kết quả tìm"></button><button id="schipOff" title="Tắt tìm (Esc)" aria-label="Tắt tìm">✕</button></div>
   <div class="panel" id="panel" hidden>
-    <div class="hd"><b>USSD DevToolkit</b><span class="hchip" id="hchip" hidden><span class="qn" id="hchipQ"></span><button id="hchipOff" title="Tắt tìm (Esc)" aria-label="Tắt tìm">✕</button></span><span class="env">${HOST}</span><button class="b sm" id="resetPos" title="Đưa panel về vị trí và kích thước mặc định">Đặt lại</button><button class="b" id="close" title="Thu nhỏ">–</button></div>
+    <div class="hd"><b>USSD DevToolkit${APP_VERSION ? ` <span class="ver">v${APP_VERSION}</span>` : ''}</b><span class="hchip" id="hchip" hidden><span class="qn" id="hchipQ"></span><button id="hchipOff" title="Tắt tìm (Esc)" aria-label="Tắt tìm">✕</button></span><span class="env">${HOST}</span><button class="b sm" id="resetPos" title="Đưa panel về vị trí và kích thước mặc định">Đặt lại</button><button class="b" id="close" title="Thu nhỏ">–</button></div>
     <div class="body" id="body"></div>
   </div>`;
 
@@ -1090,7 +1093,7 @@
         <li>Kết quả: xanh là đúng, đỏ là sai, vàng là phản hồi chậm (ngưỡng đặt ở tab Cấu hình). Dòng khác mong đợi được tô đỏ. Bấm vào một bước để xem chi tiết.</li>
         <li>Luật chung luôn bật: báo sai nếu màn hình chỉ có "Success", báo bảo trì/timeout, còn biến chưa thay giá trị (vd <code>#MENU_NAME</code>), dấu nháy bị nhân đôi, lỗi font, menu có lựa chọn trùng nhau, số sai định dạng (vd <code>11,,951</code>), hoặc màn hình vượt giới hạn ký tự (dài quá ngưỡng hoặc bị cắt thành "...").</li>
         <li><b>Tìm biến</b> (Ctrl+Shift+F): gõ tên biến, các node trong kịch bản đang mở có dùng biến đó được chiếu sáng, phần còn lại làm mờ. Nhãn <b>Gán</b> (<code>#VAR:</code>, <code>ctx.put</code>), <b>Dùng</b> (<code>#VAR</code>), <b>Rẽ</b> (<code>?VAR</code>). Bấm một dòng hoặc Enter / Shift+Enter để nhảy node. Ô tìm trống thì liệt kê biến được dùng mà không node nào gán. Chỉ đọc, không sửa graph. Tắt bằng Esc hoặc ✕.</li>
-        <li><b>So sánh</b>: bấm <b>Chụp</b> ở ô Nguồn và ô Đích (mỗi lần chụp lấy kịch bản đang mở), rồi <b>Đối chiếu</b>. Báo node sửa (so từng dòng), thêm, xoá và cạnh đổi nhãn/đổi đích. Hai ô được giữ khi đổi môi trường, nên so staging với UAT được. Nếu kịch bản đang mở là bản Đích, thay đổi được tô lên graph: xanh là thêm, cam là sửa, đỏ nét đứt là node đã xoá. <b>Copy báo cáo</b> để dán vào Jira.</li>
+        <li><b>So sánh</b>: bấm <b>Chụp</b> ở ô Nguồn và ô Đích (mỗi lần chụp lấy kịch bản đang mở), rồi <b>Đối chiếu</b>. Nguồn là bản mới (vd staging), Đích là bản cần cập nhật (vd sandbox). Kết quả cho biết Đích cần sửa gì để giống Nguồn: dòng − là nội dung của Đích, dòng + là nội dung của Nguồn; node cần thêm, cần xoá; cạnh đổi nhãn/đổi đích. Hai ô dùng chung mọi tab và môi trường. Mở bản Đích hoặc Nguồn thì thay đổi được tô lên graph: cam là sửa, xanh là cần thêm, đỏ là cần xoá; node chỉ có ở bản kia vẽ nét đứt. <b>Copy báo cáo</b> để dán vào Jira.</li>
         <li>Mã Jira bấm được để mở ticket. Nhãn PASS/FAIL ở danh sách là kết quả lần chạy gần nhất.</li>
         <li><b>Copy bug</b>: copy nội dung theo format Jira, dán thẳng lên Jira.</li>
         <li><b>Export / Import</b>: sao lưu và chia sẻ bộ test case.</li>
@@ -1375,7 +1378,7 @@
     const changed = [], added = [], removed = [];
     for (const [k, nb] of mapB) {
       const na = mapA.get(k);
-      if (!na) { added.push({ key: nb.key, text: String(nb.content || '') }); continue; }
+      if (!na) { added.push({ key: nb.key, text: String(nb.content || ''), loc: nb.loc, size: nb.size }); continue; }
       const ca = norm(na.content), cb = norm(nb.content);
       const fields = [];
       for (const f of new Set([...Object.keys(na), ...Object.keys(nb)])) {
@@ -1421,47 +1424,65 @@
     return { changed, added, removed, edges, same: !changed.length && !added.length && !removed.length && !edges.length };
   }
 
-  // Các mục để tô lên graph (chỉ khi kịch bản đang mở là bản Đích)
-  function overlayItems(r) {
+  // Các mục để tô lên graph đang mở (bản Đích hoặc bản Nguồn).
+  // Node có trên graph đang mở → viền màu; node chỉ có ở bản kia → "bóng ma" nét đứt ở vị trí của nó bên bản kia.
+  // added = có ở Nguồn, thiếu ở Đích (cần thêm); removed = có ở Đích, không có ở Nguồn (cần xoá)
+  function overlayItems(r, side) {
     const items = [];
     const idx = {};
     const push = (id, it) => { idx[id] = items.length; items.push(it); };
+    const ghost = (x, kind) => ({ kind, key: x.key, ghost: true, loc: x.loc, size: x.size, text: x.text });
     r.changed.forEach((x) => push('c' + x.key, { kind: 'changed', key: x.key }));
-    r.added.forEach((x) => push('a' + x.key, { kind: 'added', key: x.key }));
-    r.removed.forEach((x) => push('r' + x.key, { kind: 'removed', key: x.key, loc: x.loc, size: x.size, text: x.text }));
-    r.edges.forEach((e, i) => { if (e.kind !== 'removed') push('e' + i, { kind: 'edge', from: e.from, to: e.to }); });
+    r.added.forEach((x) => push('a' + x.key, side === 'src' ? { kind: 'added', key: x.key } : ghost(x, 'added')));
+    r.removed.forEach((x) => push('r' + x.key, side === 'dst' ? { kind: 'removed', key: x.key } : ghost(x, 'removed')));
+    r.edges.forEach((e, i) => {
+      if (e.kind === 'label') push('e' + i, { kind: 'edge', from: e.from, to: e.to });
+      else if (e.kind === 'target') push('e' + i, { kind: 'edge', from: e.from, to: side === 'dst' ? e.toOld : e.to });
+      else if (e.kind === 'added' && side === 'src') push('e' + i, { kind: 'edge', from: e.from, to: e.to });
+      else if (e.kind === 'removed' && side === 'dst') push('e' + i, { kind: 'edge', from: e.from, to: e.to });
+    });
     return { items, idx };
   }
+  // Graph đang mở là bản nào. Cùng kịch bản, cùng môi trường (so trước/sau khi sửa) thì cả hai đều khớp:
+  // graph hiện tại gần với lần chụp sau cùng nhất
+  const openSide = () => {
+    const d = isCurrentPage(cmp.dst), s2 = isCurrentPage(cmp.src);
+    if (d && s2) return cmp.src.at >= cmp.dst.at ? 'src' : 'dst';
+    return d ? 'dst' : s2 ? 'src' : '';
+  };
 
   function cmpRun() {
     if (!cmp.src || !cmp.dst) return;
     if (cmp.src.name !== cmp.dst.name && !cmp.confirmName) { cmp.confirmName = 'ask'; render(); return; }
-    cmp.result = diffSnapshots(cmp.src, cmp.dst, { ignorePos: settings.cmpIgnorePos !== false, ignoreWs: settings.cmpIgnoreWs !== false });
+    // So theo chiều Đích → Nguồn: kết quả là những gì Đích cần sửa để giống Nguồn
+    // (dòng − là nội dung đang có ở Đích, dòng + là nội dung của Nguồn)
+    cmp.result = diffSnapshots(cmp.dst, cmp.src, { ignorePos: settings.cmpIgnorePos !== false, ignoreWs: settings.cmpIgnoreWs !== false });
     cmp.open = {};
-    const ov = overlayItems(cmp.result);
-    cmp.ov = ov; cmp.cur = 0;
-    if (isCurrentPage(cmp.dst) && !cmp.result.same) vsSend('diffShow', { items: ov.items, dim: true, avoid: panelRect() });
+    const side = openSide();
+    const ov = overlayItems(cmp.result, side);
+    cmp.ov = ov; cmp.cur = 0; cmp.side = side;
+    if (side && !cmp.result.same && ov.items.length) vsSend('diffShow', { items: ov.items, dim: true, avoid: panelRect() });
     else if (cmp.shown) cmpHide();
     render();
   }
 
   function edgeText(e) {
     const q = (x) => `"${x}"`;
-    if (e.kind === 'label') return `Cạnh ${e.from} → ${e.to}: đổi nhãn ${q(e.a)} → ${q(e.b)}`;
-    if (e.kind === 'added') return `Cạnh ${e.from} → ${e.to}: thêm${e.b ? ` (nhãn ${q(e.b)})` : ''}`;
-    if (e.kind === 'removed') return `Cạnh ${e.from} → ${e.to}: xoá${e.a ? ` (nhãn ${q(e.a)})` : ''}`;
-    return `Cạnh ${e.from} (nhãn ${q(e.b)}): đổi đích ${e.toOld} → ${e.to}`;
+    if (e.kind === 'label') return `Cạnh ${e.from} → ${e.to}: nhãn ${q(e.a)} (Đích) → ${q(e.b)} (Nguồn)`;
+    if (e.kind === 'added') return `Cạnh ${e.from} → ${e.to}: cần thêm${e.b ? ` (nhãn ${q(e.b)})` : ''}`;
+    if (e.kind === 'removed') return `Cạnh ${e.from} → ${e.to}: cần xoá${e.a ? ` (nhãn ${q(e.a)})` : ''}`;
+    return `Cạnh ${e.from} (nhãn ${q(e.b)}): Đích trỏ tới ${e.toOld}, Nguồn trỏ tới ${e.to}`;
   }
 
   function cmpReport() {
     const r = cmp.result, A = cmp.src, B = cmp.dst;
     const line = (s) => `${s.host} · ${fmtTime(s.at)} · ${s.nodes.length} node, ${s.links.length} cạnh`;
-    const out = [`So sánh kịch bản: ${B.name}${A.name !== B.name ? ` (nguồn: ${A.name})` : ''}`, `Nguồn: ${line(A)}`, `Đích: ${line(B)}`];
-    if (r.same) { out.push('Kết quả: giống nhau' + (settings.cmpIgnorePos !== false ? ' (bỏ qua vị trí)' : '')); return out.join('\n'); }
-    out.push(`Kết quả: ${r.changed.length} node sửa, ${r.added.length} node thêm, ${r.removed.length} node xoá, ${r.edges.length} thay đổi cạnh`);
+    const out = [`So sánh kịch bản: ${A.name}${A.name !== B.name ? ` (Đích: ${B.name})` : ''}`, `Nguồn: ${line(A)}`, `Đích: ${line(B)}`];
+    if (r.same) { out.push('Kết quả: Đích đã giống Nguồn' + (settings.cmpIgnorePos !== false ? ' (bỏ qua vị trí)' : '')); return out.join('\n'); }
+    out.push(`Đích cần cập nhật theo Nguồn: ${r.changed.length} node sửa, ${r.added.length} node thêm, ${r.removed.length} node xoá, ${r.edges.length} thay đổi cạnh`);
     if (r.changed.length) out.push(`- Sửa node: ${r.changed.map((x) => x.key).join(', ')}`);
-    if (r.added.length) out.push(`- Thêm node: ${r.added.map((x) => x.key + (x.maybe != null ? ` (giống node ${x.maybe} đã xoá)` : '')).join(', ')}`);
-    if (r.removed.length) out.push(`- Xoá node: ${r.removed.map((x) => x.key).join(', ')}`);
+    if (r.added.length) out.push(`- Thêm node (có ở Nguồn, thiếu ở Đích): ${r.added.map((x) => x.key + (x.maybe != null ? ` (giống node ${x.maybe} ở Đích, có thể khác ID)` : '')).join(', ')}`);
+    if (r.removed.length) out.push(`- Xoá node (có ở Đích, không có ở Nguồn): ${r.removed.map((x) => x.key).join(', ')}`);
     r.edges.forEach((e) => out.push(`- ${edgeText(e)}`));
     return out.join('\n');
   }
@@ -1497,36 +1518,37 @@
           <span class="kbd">${cmp.open[id] ? 'Thu gọn' : 'Chi tiết'}</span></div>`;
       };
       const ld = (lines) => `<div class="ld">${lines.map(([t, l]) => `<div class="${t === '+' ? 'a' : t === '-' ? 'r' : 'c'}">${t === ' ' ? '&nbsp;' : t} ${esc(l) || '&nbsp;'}</div>`).join('')}</div>`;
-      const fieldsHtml = (fs) => fs.length ? `<div class="muted" style="margin:6px 0 2px">Thuộc tính khác:</div>${fs.map((x) => `<div class="muted"><code>${esc(x.f)}</code>: ${esc(JSON.stringify(x.a))} → ${esc(JSON.stringify(x.b))}</div>`).join('')}` : '';
+      const fieldsHtml = (fs) => fs.length ? `<div class="muted" style="margin:6px 0 2px">Thuộc tính khác (Đích → Nguồn):</div>${fs.map((x) => `<div class="muted"><code>${esc(x.f)}</code>: ${esc(x.a === undefined ? '(không có)' : JSON.stringify(x.a))} → ${esc(x.b === undefined ? '(không có)' : JSON.stringify(x.b))}</div>`).join('')}` : '';
       const sec = (title, list) => list.length ? `<div class="vsec">${title} (${list.length})</div>${list.join('')}` : '';
       const changed = r.changed.map((x) => head('c' + x.key, 'changed', 'Sửa', x.key, firstLine(x.text)) +
         (cmp.open['c' + x.key] ? `<div class="dd">${x.lines ? ld(x.lines) : ''}${fieldsHtml(x.fields)}</div>` : '') + '</div>');
       const added = r.added.map((x) => head('a' + x.key, 'added', 'Thêm', x.key, firstLine(x.text)) +
         (cmp.open['a' + x.key] ? `<div class="dd">${ld(x.text.split('\n').map((l) => ['+', l]))}</div>` : '') +
-        (x.maybe != null ? `<div class="dd maybe">Nội dung giống node ${esc(x.maybe)} đã xoá: có thể là cùng một node nhưng khác ID.</div>` : '') + '</div>');
+        (x.maybe != null ? `<div class="dd maybe">Nội dung giống node ${esc(x.maybe)} ở Đích: có thể là cùng một node nhưng khác ID (chưa đồng bộ).</div>` : '') + '</div>');
       const removed = r.removed.map((x) => head('r' + x.key, 'removed', 'Xoá', x.key, firstLine(x.text)) +
         (cmp.open['r' + x.key] ? `<div class="dd">${ld(x.text.split('\n').map((l) => ['-', l]))}</div>` : '') +
-        (x.maybe != null ? `<div class="dd maybe">Nội dung giống node ${esc(x.maybe)} mới thêm: có thể là cùng một node nhưng khác ID.</div>` : '') + '</div>');
+        (x.maybe != null ? `<div class="dd maybe">Nội dung giống node ${esc(x.maybe)} ở Nguồn: có thể là cùng một node nhưng khác ID (chưa đồng bộ).</div>` : '') + '</div>');
       const edges = r.edges.map((e, i) => head('e' + i, 'edge', 'Cạnh', '', edgeText(e)) +
         (cmp.open['e' + i] ? `<div class="dd">${e.kind === 'label' ? ld([['-', e.a], ['+', e.b]]) : `<div class="muted">${esc(edgeText(e))}</div>`}</div>` : '') + '</div>');
-      const here = isCurrentPage(cmp.dst);
+      const here = !!cmp.side;
       const total = cmp.ov ? cmp.ov.items.length : 0;
       res = r.same
-        ? `<div class="dsum same">Hai bản giống nhau${settings.cmpIgnorePos !== false ? ' (bỏ qua vị trí)' : ''}.</div>
+        ? `<div class="dsum same">Đích đã giống Nguồn${settings.cmpIgnorePos !== false ? ' (bỏ qua vị trí)' : ''}.</div>
            <div class="row"><button class="b sm" id="cmpCopy">Copy báo cáo</button></div>`
-        : `<div class="dsum">${r.changed.length} node sửa · ${r.added.length} thêm · ${r.removed.length} xoá · ${r.edges.length} thay đổi cạnh</div>
+        : `<div class="dsum">Đích cần cập nhật: ${r.changed.length} node sửa · ${r.added.length} thêm · ${r.removed.length} xoá · ${r.edges.length} thay đổi cạnh</div>
+           <div class="muted" style="margin:-2px 0 6px">Dòng <b style="color:#991b1b">−</b> là nội dung đang có ở Đích, dòng <b style="color:#166534">+</b> là nội dung của Nguồn cần đưa sang Đích.${here ? ` Graph đang mở là bản <b>${cmp.side === 'dst' ? 'Đích' : 'Nguồn'}</b>; node chỉ có ở bản kia được vẽ nét đứt.` : ''}</div>
            <div class="row">
              ${here && total ? (cmp.shown
                ? `<button class="b sm" id="dPrev">‹ Trước</button><span class="muted">Thay đổi ${cmp.cur + 1}/${total}</span><button class="b sm" id="dNext">Sau ›</button><button class="b sm" id="dHide">Tắt tô</button>`
                : '<button class="b sm" id="dShow">Tô lên graph</button>') : ''}
              <button class="b sm" id="cmpCopy" style="margin-left:auto">Copy báo cáo</button>
            </div>
-           ${!here ? `<div class="muted" style="margin-bottom:6px">Mở bản Đích (${esc(cmp.dst.host)}, ${esc(cmp.dst.name)}) để xem thay đổi được tô trên graph.</div>` : ''}
+           ${!here ? `<div class="muted" style="margin-bottom:6px">Mở bản Đích (${esc(cmp.dst.host)}) hoặc bản Nguồn (${esc(cmp.src.host)}) của kịch bản này để xem thay đổi được tô trên graph.</div>` : ''}
            ${cmp.shown && cmp.located === false ? '<div class="note w">Không tìm thấy vị trí của thay đổi này trên graph.</div>' : ''}
-           ${sec('Sửa', changed)}${sec('Thêm', added)}${sec('Xoá', removed)}${sec('Cạnh', edges)}`;
+           ${sec('Cần sửa', changed)}${sec('Cần thêm vào Đích', added)}${sec('Cần xoá khỏi Đích', removed)}${sec('Cạnh', edges)}`;
     }
     body.innerHTML = `
-      <div class="muted" style="margin-bottom:8px">Bấm <b>Chụp</b> để lưu kịch bản đang mở vào từng ô. Hai ô được giữ khi chuyển trang hay đổi môi trường: chụp Nguồn ở staging, sang UAT chụp Đích là so được.</div>
+      <div class="muted" style="margin-bottom:8px"><b>Nguồn</b> là bản mới, chuẩn để làm theo (vd staging). <b>Đích</b> là bản cần cập nhật (vd sandbox, UAT). Bấm <b>Chụp</b> để lưu kịch bản đang mở vào từng ô; hai ô dùng chung mọi tab và môi trường.</div>
       <div class="slots">${slotHtml('src', 'NGUỒN')}<button class="b sm swap" id="cmpSwap" title="Đổi chỗ Nguồn và Đích" ${cmp.src || cmp.dst ? '' : 'disabled'}>⇄</button>${slotHtml('dst', 'ĐÍCH')}</div>
       <div class="row" style="gap:14px;margin-top:8px">
         <label class="inline"><input type="checkbox" id="cmpPos" ${settings.cmpIgnorePos !== false ? 'checked' : ''}> Bỏ qua thay đổi vị trí</label>
