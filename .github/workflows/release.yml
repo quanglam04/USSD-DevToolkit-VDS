@@ -1,0 +1,102 @@
+# Tự tạo tag + GitHub Release mỗi khi main có version mới.
+#
+# Cách hoạt động:
+#   - Khi có PR vào main: kiểm tra version trong manifest.json đã có mục tương ứng trong CHANGELOG.md chưa.
+#     PR không đổi version (vd chỉ sửa README) vẫn merge được, chỉ là sẽ không tạo release.
+#   - Khi PR được merge (push vào main): đọc version trong manifest.json.
+#     Nếu chưa có tag vX.Y.Z thì đóng gói zip (các file nằm thẳng trong zip) và tạo Release,
+#     nội dung lấy từ mục "## X.Y.Z" trong CHANGELOG.md. Nếu tag đã có thì bỏ qua.
+name: Release
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  check:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Kiểm tra version và CHANGELOG
+        run: |
+          V=$(jq -r .version manifest.json)
+          echo "Version trong PR: $V"
+          if git ls-remote --exit-code --tags origin "refs/tags/v$V" >/dev/null 2>&1; then
+            echo "::notice::Version $V đã có release. PR này sẽ không tạo release mới (muốn phát hành thì tăng version trong manifest.json)."
+            exit 0
+          fi
+          if ! grep -Eq "^## ${V//./\\.}([[:space:]]|$)" CHANGELOG.md; then
+            echo "::error::Version $V chưa có mục '## $V' trong CHANGELOG.md."
+            exit 1
+          fi
+          echo "::notice::Merge PR này sẽ tạo tag v$V và Release."
+
+  release:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Đọc version
+        id: v
+        run: |
+          V=$(jq -r .version manifest.json)
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          if git ls-remote --exit-code --tags origin "refs/tags/v$V" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "Tag v$V đã có, bỏ qua."
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Đóng gói zip
+        if: steps.v.outputs.exists == 'false'
+        run: |
+          V=${{ steps.v.outputs.version }}
+          zip -j "ussd-devtoolkit-v$V.zip" manifest.json *.js README.md CHANGELOG.md
+          unzip -l "ussd-devtoolkit-v$V.zip"
+
+      - name: Soạn release notes từ CHANGELOG
+        if: steps.v.outputs.exists == 'false'
+        run: |
+          V=${{ steps.v.outputs.version }}
+          # Lấy đúng mục "## X.Y.Z" (không nhầm 0.9.1 với 0.9.10), dừng ở mục "## " tiếp theo
+          awk -v h="## $V" '
+            /^## / { if (f) exit; if ($0 == h || index($0, h " ") == 1) { f = 1; next } }
+            f { print }
+          ' CHANGELOG.md > notes.md
+          if [ ! -s notes.md ]; then echo "Xem CHANGELOG.md." > notes.md; fi
+          cat >> notes.md <<NOTES
+
+          ## Cài đặt
+          1. Tải \`ussd-devtoolkit-v$V.zip\` ở mục Assets bên dưới, giải nén.
+          2. Mở \`edge://extensions\` (hoặc \`chrome://extensions\`), bật **Developer mode**, bấm **Load unpacked**, chọn thư mục vừa giải nén.
+          3. F5 trang CMS.
+
+          Cập nhật từ bản cũ: giải nén đè lên thư mục cũ, bấm ↻ ở trang extensions rồi F5 trang CMS.
+          NOTES
+          sed -i 's/^          //' notes.md
+          cat notes.md
+
+      - name: Tạo tag và Release
+        if: steps.v.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=${{ steps.v.outputs.version }}
+          gh release create "v$V" "ussd-devtoolkit-v$V.zip" \
+            --target "$GITHUB_SHA" \
+            --title "USSD DevToolkit v$V" \
+            --notes-file notes.md
