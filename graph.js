@@ -1,13 +1,15 @@
-// USSD DevToolkit – tìm biến trong kịch bản (chạy trong chính trang CMS, world MAIN).
+// USSD DevToolkit – đọc graph kịch bản: tìm biến, chụp kịch bản để so sánh (chạy trong chính trang CMS, world MAIN).
 // CHỈ ĐỌC graph GoJS: không sửa model, không chọn node. Highlight là một lớp phủ riêng đặt trên canvas.
 // Giao tiếp với panel qua window.postMessage:
-//   panel → trang: { __ussdDT: 'cmd', op: 'search' | 'go' | 'off' | 'status', ... }
-//   trang → panel: { __ussdDT: 'res', type: 'result' | 'status' | 'off', ... }
+//   panel → trang: { __ussdDT: 'cmd', op: 'search' | 'go' | 'off' | 'status' | 'snapshot' | 'diffShow' | 'diffGo' | 'diffOff', ... }
+//   trang → panel: { __ussdDT: 'res', type: 'result' | 'status' | 'off' | 'snapshot' | 'diffShown' | 'diffOff', ... }
 (() => {
   if (window.__ussdDTGraph) return;
   window.__ussdDTGraph = true;
 
   const S = { d: null, href: '', q: '', contains: false, dim: true, hits: [], cur: 0, box: null, raf: 0 };
+  // Chế độ so sánh: D.items = danh sách thay đổi để tô và nhảy tới
+  const D = { on: false, items: [], cur: 0, dim: true };
   const post = (msg) => window.postMessage({ __ussdDT: 'res', ...msg }, '*');
   const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const escXml = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -145,6 +147,7 @@
   function draw() {
     const d = S.d;
     if (!d || !S.box) return;
+    if (D.on) return drawDiff();
     const div = d.div;
     // Nếu div của diagram chưa được định vị, lớp phủ tuyệt đối sẽ bám theo phần tử cha → bù độ lệch
     const positioned = getComputedStyle(div).position !== 'static';
@@ -172,6 +175,157 @@
     S.box.innerHTML = `<svg width="${W}" height="${H}" xmlns="http://www.w3.org/2000/svg">` +
       (S.dim ? `<path fill-rule="evenodd" fill="rgba(255,255,255,.62)" d="M0 0H${W}V${H}H0Z${holes}"/>` : '') +
       rings + labels + '</svg>';
+  }
+
+
+  // ---------- So sánh: vẽ thay đổi lên graph ----------
+  const DIFF_COLOR = { added: '#16a34a', changed: '#d97706', removed: '#dc2626', edge: '#7c3aed' };
+  const DIFF_LABEL = { added: 'Thêm', changed: 'Sửa', removed: 'Đã xoá', edge: 'Sửa cạnh' };
+
+  function viewRect(b) {
+    const d = S.d;
+    const p = d.transformDocToView(new window.go.Point(b.x, b.y));
+    return { x: p.x, y: p.y, w: b.width * d.scale, h: b.height * d.scale };
+  }
+
+  // Vị trí của một mục thay đổi trên graph (node đang có, bóng ma node đã xoá, hoặc cạnh)
+  function itemBounds(it) {
+    const d = S.d;
+    const go = window.go;
+    if (it.kind === 'removed') {
+      const [x, y] = String(it.loc || '0 0').split(/\s+/).map(Number);
+      const [w, h] = String(it.size || '160 60').split(/\s+/).map(Number);
+      if (![x, y].every(Number.isFinite)) return null;
+      // "loc" có thể là góc trên trái hoặc tâm node tuỳ template → suy ra từ một node đang có trên graph
+      let fx = 0, fy = 0;
+      const n0 = d.nodes.first();
+      if (n0 && n0.data && n0.data.loc) {
+        const [lx, ly] = String(n0.data.loc).split(/\s+/).map(Number);
+        const b0 = n0.actualBounds;
+        if (b0.width && b0.height && Number.isFinite(lx)) { fx = (lx - b0.x) / b0.width; fy = (ly - b0.y) / b0.height; }
+      }
+      const ww = Number.isFinite(w) ? w : 160, hh = Number.isFinite(h) ? h : 60;
+      return new go.Rect(x - fx * ww, y - fy * hh, ww, hh);
+    }
+    if (it.kind === 'edge') {
+      let found = null;
+      d.links.each((l) => { if (!found && l.data && String(l.data.from) === String(it.from) && String(l.data.to) === String(it.to)) found = l; });
+      return found ? found.actualBounds : null;
+    }
+    const n = d.findNodeForKey(it.key);
+    return n ? n.actualBounds : null;
+  }
+
+  function drawDiff() {
+    const d = S.d;
+    const div = d.div;
+    const positioned = getComputedStyle(div).position !== 'static';
+    const W = div.clientWidth, H = div.clientHeight;
+    Object.assign(S.box.style, {
+      left: (positioned ? 0 : div.offsetLeft) + 'px', top: (positioned ? 0 : div.offsetTop) + 'px',
+      width: W + 'px', height: H + 'px',
+    });
+    let holes = '', marks = '', labels = '';
+    D.items.forEach((it, k) => {
+      const cur = k === D.cur;
+      const color = DIFF_COLOR[it.kind];
+      if (it.kind === 'edge') {
+        let link = null;
+        d.links.each((l) => { if (!link && l.data && String(l.data.from) === String(it.from) && String(l.data.to) === String(it.to)) link = l; });
+        if (!link || !link.points || link.points.count < 2) return;
+        const pts = [];
+        link.points.each((pt) => { const v = d.transformDocToView(pt); pts.push(`${v.x},${v.y}`); });
+        marks += `<polyline points="${pts.join(' ')}" fill="none" stroke="${color}" stroke-width="${cur ? 7 : 5}" stroke-linecap="round" stroke-linejoin="round" opacity=".75"/>`;
+        const mid = link.midPoint ? d.transformDocToView(link.midPoint) : null;
+        if (mid) {
+          const label = DIFF_LABEL.edge;
+          const lw = label.length * 7 + 14;
+          labels += `<rect x="${mid.x - lw / 2}" y="${mid.y - 24}" width="${lw}" height="18" rx="4" fill="${color}"/>` +
+            `<text x="${mid.x}" y="${mid.y - 11}" fill="#fff" font-size="12" font-family="system-ui,sans-serif" text-anchor="middle">${label}</text>`;
+        }
+        return;
+      }
+      const b = itemBounds(it);
+      if (!b || !b.isReal()) return;
+      const r = viewRect(b);
+      const pad = 4, x = r.x - pad, y = r.y - pad, ww = r.w + pad * 2, hh = r.h + pad * 2;
+      if (it.kind !== 'removed') holes += `M${x} ${y}h${ww}v${hh}h${-ww}Z`;
+      if (it.kind === 'removed') {
+        marks += `<rect x="${x}" y="${y}" width="${ww}" height="${hh}" rx="6" fill="rgba(254,226,226,.85)" stroke="${color}" stroke-width="${cur ? 4 : 3}" stroke-dasharray="8 5"/>` +
+          `<foreignObject x="${x + 6}" y="${y + 4}" width="${Math.max(0, ww - 12)}" height="${Math.max(0, hh - 8)}"><div xmlns="http://www.w3.org/1999/xhtml" style="font:${Math.max(9, 12 * S.d.scale)}px system-ui,sans-serif;color:#7f1d1d;white-space:pre-wrap;overflow:hidden;height:100%;text-decoration:line-through">${escXml('ID: ' + it.key + '\n' + (it.text || ''))}</div></foreignObject>`;
+      } else {
+        marks += `<rect x="${x}" y="${y}" width="${ww}" height="${hh}" rx="6" fill="none" stroke="${color}" stroke-width="${cur ? 6 : 4}"/>`;
+      }
+      const label = DIFF_LABEL[it.kind];
+      const lw = label.length * 7 + 14;
+      labels += `<rect x="${x + ww - lw}" y="${y - 20}" width="${lw}" height="18" rx="4" fill="${color}"/>` +
+        `<text x="${x + ww - lw / 2}" y="${y - 7}" fill="#fff" font-size="12" font-family="system-ui,sans-serif" text-anchor="middle">${label}</text>`;
+    });
+    S.box.innerHTML = `<svg width="${W}" height="${H}" xmlns="http://www.w3.org/2000/svg">` +
+      (D.dim ? `<path fill-rule="evenodd" fill="rgba(255,255,255,.55)" d="M0 0H${W}V${H}H0Z${holes}"/>` : '') +
+      marks + labels + '</svg>';
+  }
+
+  function diffGo(k, avoid) {
+    const d = S.d;
+    if (!d || !D.items.length) return;
+    D.cur = ((k % D.items.length) + D.items.length) % D.items.length;
+    const b = itemBounds(D.items[D.cur]);
+    if (b && b.isReal()) centerOn(b, avoid);
+    schedule();
+    post({ type: 'diffShown', count: D.items.length, cur: D.cur, located: !!b });
+  }
+
+  function diffOff(silent) {
+    if (!D.on) return;
+    D.on = false; D.items = []; D.cur = 0;
+    if (!S.q) { detach(); if (S.box) S.box.remove(); S.box = null; } else schedule();
+    if (!silent) post({ type: 'diffOff' });
+  }
+
+  // ---------- Chụp kịch bản ----------
+  const plain = (v) => {
+    if (v === null || ['string', 'number', 'boolean'].includes(typeof v)) return v;
+    try { return JSON.parse(JSON.stringify(v)); } catch (e) { return undefined; }
+  };
+  const cleanData = (o) => {
+    const r = {};
+    for (const k of Object.keys(o || {})) {
+      if (k.startsWith('__') || k === 'points') continue;
+      const v = plain(o[k]);
+      if (v !== undefined && typeof v !== 'function') r[k] = v;
+    }
+    return r;
+  };
+
+  // Tên kịch bản: dòng chữ ngay phía trên graph (vd "Send to Any Number Performance (ENG)")
+  function guessName(d) {
+    const top = d.div.getBoundingClientRect().top;
+    let best = '';
+    let bestDist = Infinity;
+    for (const el of document.querySelectorAll('h1,h2,h3,h4,h5,h6,span,div,p,b,strong,label')) {
+      if (el.closest('#ussd-autotest-host') || el.closest('button')) continue;
+      const own = [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join(' ').replace(/\s+/g, ' ').trim();
+      if (own.length < 4 || own.length > 120) continue;
+      if (/^(Save|Refresh|Reload|Check Scenario|Config USSD|List|Edit|Home|Back|Palette|Properties|Objects)$/i.test(own)) continue;
+      const r = el.getBoundingClientRect();
+      if (!r.width || r.bottom > top + 4 || top - r.bottom > 160) continue;
+      const dist = top - r.bottom;
+      if (dist < bestDist) { bestDist = dist; best = own; }
+    }
+    return best;
+  }
+
+  function snapshot() {
+    const d = findDiagram();
+    if (!d) return null;
+    const sid = (location.pathname.match(/config-ussd\/(\d+)/) || [])[1] || '';
+    return {
+      name: guessName(d) || (sid ? `Kịch bản ${sid}` : 'Kịch bản'),
+      host: location.host, path: location.pathname, sid, at: Date.now(),
+      nodes: d.model.nodeDataArray.map(cleanData),
+      links: (d.model.linkDataArray || []).map(cleanData),
+    };
   }
 
   // ---------- Lắng nghe (chỉ nghe, không ghi) ----------
@@ -223,9 +377,8 @@
 
   function off(reason) {
     const was = !!S.q;
-    detach();
-    if (S.box) S.box.remove();
-    S.box = null; S.q = ''; S.hits = []; S.cur = 0;
+    S.q = ''; S.hits = []; S.cur = 0;
+    if (!D.on) { detach(); if (S.box) S.box.remove(); S.box = null; } else schedule();
     if (was || reason) post({ type: 'off', reason: reason || '' });
   }
 
@@ -235,6 +388,14 @@
     if (!d || !S.hits.length) return;
     S.cur = ((k % S.hits.length) + S.hits.length) % S.hits.length;
     const b = S.hits[S.cur].node.actualBounds;
+    centerOn(b, avoid);
+    schedule();
+    post(summary());
+    reportCovered(() => S.cur, () => S.hits[S.cur] && S.hits[S.cur].node.actualBounds, avoid);
+  }
+
+  function centerOn(b, avoid) {
+    const d = S.d;
     const r = d.div.getBoundingClientRect();
     const vw = d.div.clientWidth, vh = d.div.clientHeight;
     let tx = vw / 2;
@@ -246,28 +407,29 @@
     }
     const cx = b.x + b.width / 2, cy = b.y + b.height / 2;
     d.position = new window.go.Point(cx - tx / d.scale, cy - ty / d.scale);
-    schedule();
-    post(summary());
-    // GoJS không cho cuộn quá mép kịch bản (và áp vị trí trễ một nhịp), nên đo lại sau đó:
-    // node sát mép vẫn có thể nằm dưới panel → báo để panel nhắc
-    if (avoid) {
-      const want = S.cur;
-      setTimeout(() => {
-        if (!S.d || !S.hits[want] || S.cur !== want) return;
-        const bb = S.hits[want].node.actualBounds;
+  }
+
+  // GoJS không cho cuộn quá mép kịch bản (và áp vị trí trễ một nhịp), nên đo lại sau đó:
+  // node sát mép vẫn có thể nằm dưới panel → báo để panel nhắc
+  function reportCovered(getCur, getBounds, avoid) {
+    if (!avoid) return;
+    const want = getCur();
+    setTimeout(() => {
+        if (!S.d || getCur() !== want) return;
+        const bb = getBounds();
+        if (!bb) return;
         const rr = S.d.div.getBoundingClientRect();
         const p = S.d.transformDocToView(new window.go.Point(bb.x, bb.y));
         const nx = rr.left + p.x, ny = rr.top + p.y, nw = bb.width * S.d.scale, nh = bb.height * S.d.scale;
         const covered = nx < avoid.right && nx + nw > avoid.left && ny < avoid.bottom && ny + nh > avoid.top;
         if (covered) post({ ...summary(), covered: true });
-      }, 60);
-    }
+    }, 60);
   }
 
   // Tự tắt khi rời kịch bản / mở kịch bản khác
   setInterval(() => {
-    if (!S.q || !S.d) return;
-    if (location.href !== S.href || !document.contains(S.d.div)) { off('nav'); S.d = null; }
+    if ((!S.q && !D.on) || !S.d) return;
+    if (location.href !== S.href || !document.contains(S.d.div)) { if (D.on) diffOff(); if (S.q) off('nav'); S.d = null; }
   }, 800);
 
   window.addEventListener('message', (ev) => {
@@ -281,6 +443,7 @@
         post({ type: 'status', available: !!d, nodes: d ? d.model.nodeDataArray.length : 0, orphans: d ? orphans() : [] });
         if (d && S.q) post(summary());
       } else if (m.op === 'search') {
+        if (D.on) diffOff();
         const q = String(m.q || '').trim();
         if (!q) { off(); return; }
         const d = findDiagram();
@@ -299,6 +462,23 @@
         goTo(m.k, m.avoid);
       } else if (m.op === 'off') {
         off();
+      } else if (m.op === 'snapshot') {
+        const snap = snapshot();
+        post({ type: 'snapshot', slot: m.slot, snap, error: snap ? '' : 'Không thấy kịch bản trên trang này. Mở một kịch bản (Config USSD → Edit) rồi chụp lại.' });
+      } else if (m.op === 'diffShow') {
+        const d = findDiagram();
+        if (!d) { post({ type: 'diffShown', count: 0, cur: 0, located: false, error: 'nodiagram' }); return; }
+        if (S.q) off();
+        if (d !== S.d) S.d = d;
+        const fresh = !D.on;
+        D.on = true; D.items = m.items || []; D.cur = 0; D.dim = m.dim !== false; S.href = location.href;
+        if (fresh) attach();
+        ensureBox();
+        if (D.items.length) diffGo(0, m.avoid); else { schedule(); post({ type: 'diffShown', count: 0, cur: 0, located: false }); }
+      } else if (m.op === 'diffGo') {
+        diffGo(m.k, m.avoid);
+      } else if (m.op === 'diffOff') {
+        diffOff();
       }
     } catch (e) {
       post({ type: 'error', message: String(e && e.message || e) });

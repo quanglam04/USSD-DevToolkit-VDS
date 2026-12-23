@@ -1,10 +1,11 @@
-# USSD DevToolkit (extension, bản 0.9.0)
+# USSD DevToolkit (extension, bản 0.10.0)
 
 Bộ công cụ cho USSD trên CMS (trước đây tên là USSD Auto Test):
 - **Auto test**: tự bấm Emulator, so màn hình trả về với kết quả mong đợi, đánh dấu từng bước đúng/sai và sinh nội dung bug theo format Jira.
 - **Tìm biến** (Ctrl+Shift+F): chiếu sáng các node trong kịch bản đang mở có gán / dùng / rẽ theo một biến; liệt kê biến được dùng mà không node nào gán.
+- **So sánh kịch bản**: chụp hai lần (trước/sau khi sửa, hoặc staging/UAT) rồi đối chiếu, thay đổi được tô lên graph.
 
-Extension không sửa code CMS và không sửa kịch bản: phần tìm biến chỉ đọc graph và vẽ một lớp phủ riêng lên trên.
+Extension không sửa code CMS và không sửa kịch bản: phần tìm biến và so sánh chỉ đọc graph và vẽ một lớp phủ riêng lên trên.
 
 Chạy được trên các môi trường:
 
