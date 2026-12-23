@@ -7,6 +7,7 @@
   const K_CASES = 'ussdAutoTest.cases';
   const K_VARS = 'ussdAutoTest.vars';
   const K_SETTINGS = 'ussdAutoTest.settings';
+  const K_COMPARE = 'ussdAutoTest.compare';
   const RESP_TIMEOUT_MS = 30000;
   const KEY_DELAY_MS = 40;
   const GLOBAL_BAD = ['System is under maintenance', 'Timeout Error', 'Muda umekwisha'];
@@ -514,6 +515,29 @@
     .vnav { display: flex; align-items: center; gap: 6px; }
     .vlink { color: #534AB7; cursor: pointer; text-decoration: underline; background: none; border: 0; padding: 0; font: inherit; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; }
     button.findvar { margin-left: 6px; }
+    .slots { display: grid; grid-template-columns: minmax(0,1fr) auto minmax(0,1fr); gap: 8px; align-items: stretch; }
+    .slot { background: #fff; border: 1px solid #e5e7eb; border-radius: 10px; padding: 9px 10px; display: flex; flex-direction: column; gap: 3px; min-height: 108px; }
+    .slot.filled { border-color: #c7d2fe; background: #fafaff; }
+    .slot .sl { font-size: 11px; font-weight: 700; letter-spacing: .05em; color: #6b7280; }
+    .slot .sn { font-weight: 600; word-break: break-word; }
+    .slot .sm2 { font-size: 11px; color: #6b7280; }
+    .slot .sb { margin-top: auto; display: flex; gap: 6px; flex-wrap: wrap; padding-top: 6px; }
+    .swap { align-self: center; }
+    .dsum { padding: 7px 10px; border-radius: 6px; font-size: 12px; font-weight: 600; margin: 10px 0 8px; background: #fffbeb; color: #92400e; border: 1px solid #fde68a; }
+    .dsum.same { background: #f0fdf4; color: #166534; border-color: #bbf7d0; }
+    .dk { font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 10px; }
+    .dk.added { background: #dcfce7; color: #166534; } .dk.changed { background: #fef3c7; color: #92400e; }
+    .dk.removed { background: #fee2e2; color: #991b1b; } .dk.edge { background: #ede9fe; color: #5b21b6; }
+    .drow { border: 1px solid #eef0f3; border-radius: 8px; margin-bottom: 6px; background: #fff; }
+    .drow.cur { border-color: #a5b4fc; box-shadow: 0 0 0 2px #e0e7ff; }
+    .drow .dh { display: flex; gap: 8px; align-items: baseline; padding: 6px 8px; cursor: pointer; }
+    .drow .dh .vid { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11px; font-weight: 600; color: #374151; min-width: 46px; }
+    .drow .dh .dt { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11px; color: #4b5563; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; }
+    .drow .dd { padding: 0 8px 8px; }
+    .ld { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11px; white-space: pre-wrap; word-break: break-all; border: 1px solid #eef0f3; border-radius: 6px; overflow: hidden; }
+    .ld div { padding: 1px 6px; }
+    .ld .a { background: #dcfce7; color: #14532d; } .ld .r { background: #fee2e2; color: #7f1d1d; text-decoration: line-through; } .ld .c { color: #6b7280; }
+    .maybe { font-size: 11px; color: #6d28d9; margin-top: 4px; }
     code { background: #f3f4f6; padding: 0 4px; border-radius: 4px; font-family: ui-monospace, Menlo, Consolas, monospace; }
   </style>
   <button class="fab" id="fab"><span class="dot"></span>DevToolkit</button>
@@ -599,7 +623,7 @@
 
   function renderView(body) {
     if (recording) return renderRecording(body);
-    ({ list: renderList, edit: renderEdit, result: renderResult, vars: renderVars, help: renderHelp, search: renderSearch }[view.name] || renderList)(body);
+    ({ list: renderList, edit: renderEdit, result: renderResult, vars: renderVars, help: renderHelp, search: renderSearch, compare: renderCompare }[view.name] || renderList)(body);
   }
 
   function renderRecording(body) {
@@ -716,6 +740,7 @@
         <button class="b" id="runAll" ${dis}>Chạy tất cả</button>
         <button class="b" id="vars">Cấu hình</button>
         <button class="b" id="vsOpen" title="Tìm biến trong kịch bản đang mở (Ctrl+Shift+F)">Tìm biến</button>
+        <button class="b" id="cmpOpen" title="So sánh hai lần chụp kịch bản (trước/sau khi sửa, staging/UAT)">So sánh</button>
         <button class="b" id="exp">Export</button>
         <button class="b" id="imp">Import</button>
         <button class="b" id="help">Chú thích</button>
@@ -811,6 +836,7 @@
     $('#vars').onclick = () => { view = { name: 'vars' }; render(); };
     $('#help').onclick = () => { view = { name: 'help' }; render(); };
     $('#vsOpen').onclick = () => openSearch();
+    $('#cmpOpen').onclick = () => openCompare();
     $('#exp').onclick = () => {
       downloadJson(cases.map((c) => ({ ...c, group: normGroup(c.group) })), `ussd-testcases-${new Date().toISOString().slice(0, 10)}.json`);
     };
@@ -1064,6 +1090,7 @@
         <li>Kết quả: xanh là đúng, đỏ là sai, vàng là phản hồi chậm (ngưỡng đặt ở tab Cấu hình). Dòng khác mong đợi được tô đỏ. Bấm vào một bước để xem chi tiết.</li>
         <li>Luật chung luôn bật: báo sai nếu màn hình chỉ có "Success", báo bảo trì/timeout, còn biến chưa thay giá trị (vd <code>#MENU_NAME</code>), dấu nháy bị nhân đôi, lỗi font, menu có lựa chọn trùng nhau, số sai định dạng (vd <code>11,,951</code>), hoặc màn hình vượt giới hạn ký tự (dài quá ngưỡng hoặc bị cắt thành "...").</li>
         <li><b>Tìm biến</b> (Ctrl+Shift+F): gõ tên biến, các node trong kịch bản đang mở có dùng biến đó được chiếu sáng, phần còn lại làm mờ. Nhãn <b>Gán</b> (<code>#VAR:</code>, <code>ctx.put</code>), <b>Dùng</b> (<code>#VAR</code>), <b>Rẽ</b> (<code>?VAR</code>). Bấm một dòng hoặc Enter / Shift+Enter để nhảy node. Ô tìm trống thì liệt kê biến được dùng mà không node nào gán. Chỉ đọc, không sửa graph. Tắt bằng Esc hoặc ✕.</li>
+        <li><b>So sánh</b>: bấm <b>Chụp</b> ở ô Nguồn và ô Đích (mỗi lần chụp lấy kịch bản đang mở), rồi <b>Đối chiếu</b>. Báo node sửa (so từng dòng), thêm, xoá và cạnh đổi nhãn/đổi đích. Hai ô được giữ khi đổi môi trường, nên so staging với UAT được. Nếu kịch bản đang mở là bản Đích, thay đổi được tô lên graph: xanh là thêm, cam là sửa, đỏ nét đứt là node đã xoá. <b>Copy báo cáo</b> để dán vào Jira.</li>
         <li>Mã Jira bấm được để mở ticket. Nhãn PASS/FAIL ở danh sách là kết quả lần chạy gần nhất.</li>
         <li><b>Copy bug</b>: copy nội dung theo format Jira, dán thẳng lên Jira.</li>
         <li><b>Export / Import</b>: sao lưu và chia sẻ bộ test case.</li>
@@ -1112,20 +1139,25 @@
     setTimeout(() => { const i = $('#sq'); if (i) { i.focus(); i.select(); } }, 0);
     updateChips();
   }
+  // Chip "Đang tìm" / "Đang tô so sánh": biết vì sao graph đang mờ, tắt bằng một cú bấm
   function updateChips() {
-    const on = vs.active && vs.result;
-    const label = on ? `Đang tìm: ${vs.result.q}` : '';
-    $('#schip').hidden = !(on && $('#panel').hidden);
+    const searchOn = vs.active && vs.result;
+    const diffOn = !searchOn && typeof cmp !== 'undefined' && cmp.shown;
+    const label = searchOn ? `Đang tìm: ${vs.result.q}` : (diffOn ? 'Đang tô kết quả so sánh' : '');
+    const homeView = searchOn ? 'search' : 'compare';
+    $('#schip').hidden = !((searchOn || diffOn) && $('#panel').hidden);
     $('#schipOpen').textContent = label;
-    $('#hchip').hidden = !(on && view.name !== 'search');
+    $('#hchip').hidden = !((searchOn || diffOn) && view.name !== homeView);
     $('#hchipQ').textContent = label;
     $('#hchipQ').title = label;
   }
-  $('#schipOpen').onclick = () => openSearch();
-  $('#schipOff').onclick = () => vsOff();
-  $('#hchipQ').onclick = () => openSearch();
+  const chipOpen = () => (vs.active ? openSearch() : openCompare());
+  const chipOff = () => (vs.active ? vsOff() : cmpHide());
+  $('#schipOpen').onclick = chipOpen;
+  $('#schipOff').onclick = chipOff;
+  $('#hchipQ').onclick = chipOpen;
   $('#hchip').style.cursor = 'pointer';
-  $('#hchipOff').onclick = (e) => { e.stopPropagation(); vsOff(); };
+  $('#hchipOff').onclick = (e) => { e.stopPropagation(); chipOff(); };
 
   window.addEventListener('message', (ev) => {
     if (ev.source !== window || !ev.data || ev.data.__ussdDT !== 'res') return;
@@ -1140,7 +1172,16 @@
       if (m.reason === 'nav') { vs.available = null; if (view.name === 'search') vsSend('status'); }
     } else if (m.type === 'error') {
       vs.error = m.message;
+    } else if (m.type === 'snapshot') {
+      cmpOnSnapshot(m); return;
+    } else if (m.type === 'diffShown') {
+      cmp.shown = m.count > 0 && m.error !== 'nodiagram'; cmp.cur = m.cur; cmp.located = m.located;
+      if (m.count > 0) vs.active = false; // graph chỉ bật một chế độ tô
+      updateChips(); if (view.name === 'compare') render(); return;
+    } else if (m.type === 'diffOff') {
+      cmp.shown = false; updateChips(); if (view.name === 'compare') render(); return;
     }
+    if (m.type === 'result') { cmp.shown = false; } // tìm biến thay chỗ lớp tô so sánh
     updateChips();
     if (view.name === 'search') render();
   });
@@ -1238,6 +1279,272 @@
     mainEl.querySelectorAll('[data-vsq]').forEach((el) => el.onclick = () => { vs.text = el.dataset.vsq; $('#sq').value = vs.text; vsSearch(vs.text); });
   }
 
+  // ---------- So sánh kịch bản ----------
+  // Hai ô Nguồn / Đích, bấm thì chụp kịch bản đang mở. Hai ô được lưu (dùng chung mọi môi trường) nên
+  // chụp ở staging rồi sang UAT chụp tiếp vẫn được. Đủ hai ô thì bấm Đối chiếu.
+  const cmp = { src: null, dst: null, result: null, shown: false, cur: 0, located: true, confirmName: false, pending: '', error: '', open: {} };
+  const saveCompare = () => store.set(K_COMPARE, { src: cmp.src, dst: cmp.dst });
+  const sidOf = (path) => (String(path || '').match(/config-ussd\/(\d+)/) || [])[1] || '';
+  const isCurrentPage = (snap) => snap && snap.host === location.host && snap.sid && snap.sid === sidOf(location.pathname);
+  const fmtTime = (t) => new Date(t).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
+  const firstLine = (t) => String(t || '').split('\n').map((x) => x.trim()).find(Boolean) || '';
+
+  function openCompare() {
+    $('#panel').hidden = false;
+    view = { name: 'compare' };
+    render(); updateChips();
+  }
+  function cmpSnap(slot) {
+    cmp.pending = slot; cmp.error = '';
+    render();
+    vsSend('snapshot', { slot });
+  }
+  async function cmpOnSnapshot(m) {
+    cmp.pending = '';
+    if (!m.snap) { cmp.error = m.error || 'Không chụp được kịch bản.'; render(); return; }
+    cmp[m.slot] = m.snap;
+    cmpReset();
+    await saveCompare();
+    render();
+  }
+  function cmpReset() {
+    cmp.result = null; cmp.confirmName = false; cmp.open = {};
+    if (cmp.shown) cmpHide();
+  }
+  function cmpHide() { vsSend('diffOff'); cmp.shown = false; updateChips(); }
+
+  // So từng dòng (LCS), đủ nhanh cho nội dung một node
+  function lineDiff(a, b) {
+    const A = a.split('\n'), B = b.split('\n');
+    const n = A.length, m = B.length;
+    const L = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
+    for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = A[i] === B[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+    const out = [];
+    let i = 0, j = 0;
+    while (i < n && j < m) {
+      if (A[i] === B[j]) { out.push([' ', A[i]]); i++; j++; }
+      else if (L[i + 1][j] >= L[i][j + 1]) out.push(['-', A[i++]]);
+      else out.push(['+', B[j++]]);
+    }
+    while (i < n) out.push(['-', A[i++]]);
+    while (j < m) out.push(['+', B[j++]]);
+    return out;
+  }
+  const LABEL_KEYS = ['text', 'label', 'condition', 'value', 'name'];
+  function edgeLabel(l) {
+    for (const k of LABEL_KEYS) if (l[k] !== undefined && l[k] !== null) return String(l[k]);
+    const rest = Object.fromEntries(Object.entries(l).filter(([k]) => !['from', 'to', 'key'].includes(k)));
+    return Object.keys(rest).length ? JSON.stringify(rest) : '';
+  }
+  function similarity(a, b) {
+    const sa = new Set(a.split('\n').map((x) => x.trim()).filter(Boolean));
+    const sb = new Set(b.split('\n').map((x) => x.trim()).filter(Boolean));
+    if (!sa.size || !sb.size) return 0;
+    let inter = 0; for (const x of sa) if (sb.has(x)) inter++;
+    return inter / (sa.size + sb.size - inter);
+  }
+
+  function diffSnapshots(A, B, opt) {
+    const norm = (t) => {
+      let x = String(t == null ? '' : t);
+      if (opt.ignoreWs) x = x.replace(/\r\n?/g, '\n').split('\n').map((l) => l.replace(/[ \t]+$/, '')).join('\n').replace(/\n+$/, '');
+      return x;
+    };
+    const IGNORE = new Set(['stroke', 'figure', 'content', 'key', 'id', ...(opt.ignorePos ? ['loc', 'size'] : [])]);
+    const keyOf = (n) => String(n.key);
+    const mapA = new Map(A.nodes.map((n) => [keyOf(n), n]));
+    const mapB = new Map(B.nodes.map((n) => [keyOf(n), n]));
+    const byKey = (a, b) => (Number(a.key) - Number(b.key)) || String(a.key).localeCompare(String(b.key));
+    const changed = [], added = [], removed = [];
+    for (const [k, nb] of mapB) {
+      const na = mapA.get(k);
+      if (!na) { added.push({ key: nb.key, text: String(nb.content || '') }); continue; }
+      const ca = norm(na.content), cb = norm(nb.content);
+      const fields = [];
+      for (const f of new Set([...Object.keys(na), ...Object.keys(nb)])) {
+        if (IGNORE.has(f)) continue;
+        const va = JSON.stringify(na[f]), vb = JSON.stringify(nb[f]);
+        if (va !== vb) fields.push({ f, a: na[f], b: nb[f] });
+      }
+      if (ca !== cb || fields.length) changed.push({ key: nb.key, text: String(nb.content || ''), lines: ca !== cb ? lineDiff(ca, cb) : null, fields });
+    }
+    for (const [k, na] of mapA) if (!mapB.has(k)) removed.push({ key: na.key, text: String(na.content || ''), loc: na.loc, size: na.size });
+    // Node "xoá" và "thêm" gần giống nhau: có thể là cùng một node nhưng khác ID (chưa đồng bộ)
+    for (const r of removed) {
+      let best = null, bestS = 0;
+      for (const a of added) { const sc = similarity(norm(r.text), norm(a.text)); if (sc > bestS) { bestS = sc; best = a; } }
+      if (best && bestS >= 0.5) { r.maybe = best.key; best.maybe = r.key; }
+    }
+    // Cạnh: nhóm theo cặp from→to
+    const group = (links) => {
+      const g = new Map();
+      for (const l of links) { const k = `${l.from}>${l.to}`; if (!g.has(k)) g.set(k, []); g.get(k).push(norm(edgeLabel(l))); }
+      return g;
+    };
+    const gA = group(A.links), gB = group(B.links);
+    let edges = [];
+    const pairOf = (k) => { const i = k.indexOf('>'); return [k.slice(0, i), k.slice(i + 1)]; };
+    for (const k of new Set([...gA.keys(), ...gB.keys()])) {
+      const [from, to] = pairOf(k);
+      const la = [...(gA.get(k) || [])], lb = [...(gB.get(k) || [])];
+      // bỏ các nhãn trùng nhau ở hai bên
+      for (let i = la.length - 1; i >= 0; i--) { const j = lb.indexOf(la[i]); if (j >= 0) { la.splice(i, 1); lb.splice(j, 1); } }
+      while (la.length && lb.length) edges.push({ kind: 'label', from, to, a: la.shift(), b: lb.shift() });
+      la.forEach((x) => edges.push({ kind: 'removed', from, to, a: x }));
+      lb.forEach((x) => edges.push({ kind: 'added', from, to, b: x }));
+    }
+    // cạnh xoá + cạnh thêm cùng điểm đầu, cùng nhãn → đổi đích
+    const rem = edges.filter((e) => e.kind === 'removed');
+    for (const r of rem) {
+      const ad = edges.find((e) => e.kind === 'added' && e.from === r.from && e.b === r.a && !e.used);
+      if (ad) { ad.used = true; r.used = true; edges.push({ kind: 'target', from: r.from, to: ad.to, toOld: r.to, b: ad.b }); }
+    }
+    edges = edges.filter((e) => !e.used).sort((x, y) => (Number(x.from) - Number(y.from)) || (Number(x.to) - Number(y.to)));
+    changed.sort(byKey); added.sort(byKey); removed.sort(byKey);
+    return { changed, added, removed, edges, same: !changed.length && !added.length && !removed.length && !edges.length };
+  }
+
+  // Các mục để tô lên graph (chỉ khi kịch bản đang mở là bản Đích)
+  function overlayItems(r) {
+    const items = [];
+    const idx = {};
+    const push = (id, it) => { idx[id] = items.length; items.push(it); };
+    r.changed.forEach((x) => push('c' + x.key, { kind: 'changed', key: x.key }));
+    r.added.forEach((x) => push('a' + x.key, { kind: 'added', key: x.key }));
+    r.removed.forEach((x) => push('r' + x.key, { kind: 'removed', key: x.key, loc: x.loc, size: x.size, text: x.text }));
+    r.edges.forEach((e, i) => { if (e.kind !== 'removed') push('e' + i, { kind: 'edge', from: e.from, to: e.to }); });
+    return { items, idx };
+  }
+
+  function cmpRun() {
+    if (!cmp.src || !cmp.dst) return;
+    if (cmp.src.name !== cmp.dst.name && !cmp.confirmName) { cmp.confirmName = 'ask'; render(); return; }
+    cmp.result = diffSnapshots(cmp.src, cmp.dst, { ignorePos: settings.cmpIgnorePos !== false, ignoreWs: settings.cmpIgnoreWs !== false });
+    cmp.open = {};
+    const ov = overlayItems(cmp.result);
+    cmp.ov = ov; cmp.cur = 0;
+    if (isCurrentPage(cmp.dst) && !cmp.result.same) vsSend('diffShow', { items: ov.items, dim: true, avoid: panelRect() });
+    else if (cmp.shown) cmpHide();
+    render();
+  }
+
+  function edgeText(e) {
+    const q = (x) => `"${x}"`;
+    if (e.kind === 'label') return `Cạnh ${e.from} → ${e.to}: đổi nhãn ${q(e.a)} → ${q(e.b)}`;
+    if (e.kind === 'added') return `Cạnh ${e.from} → ${e.to}: thêm${e.b ? ` (nhãn ${q(e.b)})` : ''}`;
+    if (e.kind === 'removed') return `Cạnh ${e.from} → ${e.to}: xoá${e.a ? ` (nhãn ${q(e.a)})` : ''}`;
+    return `Cạnh ${e.from} (nhãn ${q(e.b)}): đổi đích ${e.toOld} → ${e.to}`;
+  }
+
+  function cmpReport() {
+    const r = cmp.result, A = cmp.src, B = cmp.dst;
+    const line = (s) => `${s.host} · ${fmtTime(s.at)} · ${s.nodes.length} node, ${s.links.length} cạnh`;
+    const out = [`So sánh kịch bản: ${B.name}${A.name !== B.name ? ` (nguồn: ${A.name})` : ''}`, `Nguồn: ${line(A)}`, `Đích: ${line(B)}`];
+    if (r.same) { out.push('Kết quả: giống nhau' + (settings.cmpIgnorePos !== false ? ' (bỏ qua vị trí)' : '')); return out.join('\n'); }
+    out.push(`Kết quả: ${r.changed.length} node sửa, ${r.added.length} node thêm, ${r.removed.length} node xoá, ${r.edges.length} thay đổi cạnh`);
+    if (r.changed.length) out.push(`- Sửa node: ${r.changed.map((x) => x.key).join(', ')}`);
+    if (r.added.length) out.push(`- Thêm node: ${r.added.map((x) => x.key + (x.maybe != null ? ` (giống node ${x.maybe} đã xoá)` : '')).join(', ')}`);
+    if (r.removed.length) out.push(`- Xoá node: ${r.removed.map((x) => x.key).join(', ')}`);
+    r.edges.forEach((e) => out.push(`- ${edgeText(e)}`));
+    return out.join('\n');
+  }
+
+  function renderCompare(body) {
+    const slotHtml = (slot, title) => {
+      const s = cmp[slot];
+      const busy = cmp.pending === slot;
+      const here = s && isCurrentPage(s);
+      return `<div class="slot ${s ? 'filled' : ''}">
+        <span class="sl">${title}</span>
+        ${s ? `<span class="sn">${esc(s.name)}</span>
+          <span class="sm2">${esc(s.host)} · ${esc(fmtTime(s.at))}${here ? ' · đang mở' : ''}</span>
+          <span class="sm2">${s.nodes.length} node · ${s.links.length} cạnh</span>` : '<span class="muted">Chưa chụp</span>'}
+        <div class="sb">
+          <button class="b sm ${s ? '' : 'p'}" data-snap="${slot}" ${busy ? 'disabled' : ''}>${busy ? 'Đang chụp…' : (s ? 'Chụp lại' : 'Chụp kịch bản đang mở')}</button>
+          ${s ? `<button class="b sm" data-clear="${slot}">Xoá</button>` : ''}
+        </div>
+      </div>`;
+    };
+    const r = cmp.result;
+    let res = '';
+    if (cmp.confirmName === 'ask') {
+      res = `<div class="dsum">Hai bản có tên khác nhau: Nguồn là "${esc(cmp.src.name)}", Đích là "${esc(cmp.dst.name)}". Vẫn đối chiếu?
+        <div class="row" style="margin:6px 0 0"><button class="b sm p" id="cmpYes">Vẫn đối chiếu</button><button class="b sm" id="cmpNo">Huỷ</button></div></div>`;
+    } else if (r) {
+      const curItem = cmp.shown && cmp.ov ? cmp.cur : -1;
+      const ovIdx = (id) => (cmp.ov && id in cmp.ov.idx ? cmp.ov.idx[id] : -1);
+      const head = (id, kind, label, key, text) => {
+        const k = ovIdx(id);
+        return `<div class="drow ${k >= 0 && k === curItem ? 'cur' : ''}"><div class="dh" data-dtoggle="${id}" ${k >= 0 ? `data-dgo="${k}"` : ''}>
+          <span class="dk ${kind}">${label}</span><span class="vid">${key !== '' ? 'ID ' + esc(key) : ''}</span><span class="dt">${esc(text)}</span>
+          <span class="kbd">${cmp.open[id] ? 'Thu gọn' : 'Chi tiết'}</span></div>`;
+      };
+      const ld = (lines) => `<div class="ld">${lines.map(([t, l]) => `<div class="${t === '+' ? 'a' : t === '-' ? 'r' : 'c'}">${t === ' ' ? '&nbsp;' : t} ${esc(l) || '&nbsp;'}</div>`).join('')}</div>`;
+      const fieldsHtml = (fs) => fs.length ? `<div class="muted" style="margin:6px 0 2px">Thuộc tính khác:</div>${fs.map((x) => `<div class="muted"><code>${esc(x.f)}</code>: ${esc(JSON.stringify(x.a))} → ${esc(JSON.stringify(x.b))}</div>`).join('')}` : '';
+      const sec = (title, list) => list.length ? `<div class="vsec">${title} (${list.length})</div>${list.join('')}` : '';
+      const changed = r.changed.map((x) => head('c' + x.key, 'changed', 'Sửa', x.key, firstLine(x.text)) +
+        (cmp.open['c' + x.key] ? `<div class="dd">${x.lines ? ld(x.lines) : ''}${fieldsHtml(x.fields)}</div>` : '') + '</div>');
+      const added = r.added.map((x) => head('a' + x.key, 'added', 'Thêm', x.key, firstLine(x.text)) +
+        (cmp.open['a' + x.key] ? `<div class="dd">${ld(x.text.split('\n').map((l) => ['+', l]))}</div>` : '') +
+        (x.maybe != null ? `<div class="dd maybe">Nội dung giống node ${esc(x.maybe)} đã xoá: có thể là cùng một node nhưng khác ID.</div>` : '') + '</div>');
+      const removed = r.removed.map((x) => head('r' + x.key, 'removed', 'Xoá', x.key, firstLine(x.text)) +
+        (cmp.open['r' + x.key] ? `<div class="dd">${ld(x.text.split('\n').map((l) => ['-', l]))}</div>` : '') +
+        (x.maybe != null ? `<div class="dd maybe">Nội dung giống node ${esc(x.maybe)} mới thêm: có thể là cùng một node nhưng khác ID.</div>` : '') + '</div>');
+      const edges = r.edges.map((e, i) => head('e' + i, 'edge', 'Cạnh', '', edgeText(e)) +
+        (cmp.open['e' + i] ? `<div class="dd">${e.kind === 'label' ? ld([['-', e.a], ['+', e.b]]) : `<div class="muted">${esc(edgeText(e))}</div>`}</div>` : '') + '</div>');
+      const here = isCurrentPage(cmp.dst);
+      const total = cmp.ov ? cmp.ov.items.length : 0;
+      res = r.same
+        ? `<div class="dsum same">Hai bản giống nhau${settings.cmpIgnorePos !== false ? ' (bỏ qua vị trí)' : ''}.</div>
+           <div class="row"><button class="b sm" id="cmpCopy">Copy báo cáo</button></div>`
+        : `<div class="dsum">${r.changed.length} node sửa · ${r.added.length} thêm · ${r.removed.length} xoá · ${r.edges.length} thay đổi cạnh</div>
+           <div class="row">
+             ${here && total ? (cmp.shown
+               ? `<button class="b sm" id="dPrev">‹ Trước</button><span class="muted">Thay đổi ${cmp.cur + 1}/${total}</span><button class="b sm" id="dNext">Sau ›</button><button class="b sm" id="dHide">Tắt tô</button>`
+               : '<button class="b sm" id="dShow">Tô lên graph</button>') : ''}
+             <button class="b sm" id="cmpCopy" style="margin-left:auto">Copy báo cáo</button>
+           </div>
+           ${!here ? `<div class="muted" style="margin-bottom:6px">Mở bản Đích (${esc(cmp.dst.host)}, ${esc(cmp.dst.name)}) để xem thay đổi được tô trên graph.</div>` : ''}
+           ${cmp.shown && cmp.located === false ? '<div class="note w">Không tìm thấy vị trí của thay đổi này trên graph.</div>' : ''}
+           ${sec('Sửa', changed)}${sec('Thêm', added)}${sec('Xoá', removed)}${sec('Cạnh', edges)}`;
+    }
+    body.innerHTML = `
+      <div class="muted" style="margin-bottom:8px">Bấm <b>Chụp</b> để lưu kịch bản đang mở vào từng ô. Hai ô được giữ khi chuyển trang hay đổi môi trường: chụp Nguồn ở staging, sang UAT chụp Đích là so được.</div>
+      <div class="slots">${slotHtml('src', 'NGUỒN')}<button class="b sm swap" id="cmpSwap" title="Đổi chỗ Nguồn và Đích" ${cmp.src || cmp.dst ? '' : 'disabled'}>⇄</button>${slotHtml('dst', 'ĐÍCH')}</div>
+      <div class="row" style="gap:14px;margin-top:8px">
+        <label class="inline"><input type="checkbox" id="cmpPos" ${settings.cmpIgnorePos !== false ? 'checked' : ''}> Bỏ qua thay đổi vị trí</label>
+        <label class="inline"><input type="checkbox" id="cmpWs" ${settings.cmpIgnoreWs !== false ? 'checked' : ''}> Bỏ qua khoảng trắng thừa</label>
+      </div>
+      ${cmp.error ? `<div class="err">${esc(cmp.error)}</div>` : ''}
+      <div class="row" style="justify-content:center"><button class="b ${cmp.src && cmp.dst ? 'p' : ''}" id="cmpRun" ${cmp.src && cmp.dst ? '' : 'disabled'} title="${cmp.src && cmp.dst ? '' : 'Chụp đủ Nguồn và Đích trước'}">Đối chiếu</button></div>
+      ${res}
+      <div class="row" style="margin-top:12px"><button class="b" id="back">Danh sách</button></div>`;
+
+    body.querySelectorAll('[data-snap]').forEach((b) => b.onclick = () => cmpSnap(b.dataset.snap));
+    body.querySelectorAll('[data-clear]').forEach((b) => b.onclick = async () => { cmp[b.dataset.clear] = null; cmpReset(); await saveCompare(); render(); });
+    $('#cmpSwap').onclick = async () => { [cmp.src, cmp.dst] = [cmp.dst, cmp.src]; cmpReset(); await saveCompare(); render(); };
+    $('#cmpPos').onchange = async (e) => { settings.cmpIgnorePos = e.target.checked; await store.set(K_SETTINGS, settings); if (cmp.result) cmpRun(); };
+    $('#cmpWs').onchange = async (e) => { settings.cmpIgnoreWs = e.target.checked; await store.set(K_SETTINGS, settings); if (cmp.result) cmpRun(); };
+    $('#cmpRun').onclick = () => cmpRun();
+    const y = $('#cmpYes'); if (y) y.onclick = () => { cmp.confirmName = true; cmpRun(); };
+    const n = $('#cmpNo'); if (n) n.onclick = () => { cmp.confirmName = false; render(); };
+    const cp = $('#cmpCopy'); if (cp) cp.onclick = async () => {
+      const txt = cmpReport();
+      if (await copyText(txt)) { cp.textContent = 'Đã copy'; toast('Đã copy báo cáo so sánh.'); } else showText('Không copy tự động được. Bấm Ctrl+C để copy:', txt);
+    };
+    const sh = $('#dShow'); if (sh) sh.onclick = () => vsSend('diffShow', { items: cmp.ov.items, dim: true, avoid: panelRect() });
+    const hd = $('#dHide'); if (hd) hd.onclick = () => { cmpHide(); render(); };
+    const pv = $('#dPrev'); if (pv) pv.onclick = () => vsSend('diffGo', { k: cmp.cur - 1, avoid: panelRect() });
+    const nx = $('#dNext'); if (nx) nx.onclick = () => vsSend('diffGo', { k: cmp.cur + 1, avoid: panelRect() });
+    body.querySelectorAll('[data-dtoggle]').forEach((el) => el.onclick = () => {
+      const id = el.dataset.dtoggle;
+      cmp.open[id] = !cmp.open[id];
+      if (el.dataset.dgo !== undefined && cmp.shown) vsSend('diffGo', { k: +el.dataset.dgo, avoid: panelRect() });
+      render();
+    });
+    $('#back').onclick = () => { view = { name: 'list' }; render(); };
+  }
+
   function setFab(state) {
     const f = $('#fab');
     f.classList.remove('pass', 'fail', 'running');
@@ -1293,10 +1600,10 @@
       e.preventDefault(); e.stopPropagation(); openSearch(); return;
     }
     // Esc tắt tìm trước tiên: khi đang ở panel, hoặc đang đứng trên graph / trang (không ở hộp thoại của CMS)
-    if (e.key === 'Escape' && vs.active && !shadow.querySelector('.modal')) {
+    if (e.key === 'Escape' && (vs.active || cmp.shown) && !shadow.querySelector('.modal')) {
       const ae = document.activeElement;
       const onGraph = !ae || ae === document.body || ae.tagName === 'CANVAS';
-      if (inPanel || onGraph) { e.preventDefault(); vsOff(); return; }
+      if (inPanel || onGraph) { e.preventDefault(); if (vs.active) vsOff(); else { cmpHide(); if (view.name === 'compare') render(); } return; }
     }
     if ($('#panel').hidden) return;
     if (e.key === 'Escape') {
@@ -1343,6 +1650,8 @@
     cases = await store.get(K_CASES, []);
     allVars = await store.get(K_VARS, {});
     settings = { ...settings, ...(await store.get(K_SETTINGS, {})) };
+    const saved = await store.get(K_COMPARE, {});
+    cmp.src = (saved && saved.src) || null; cmp.dst = (saved && saved.dst) || null;
     applyPos(settings.panel || DEFAULT_POS());
     render();
   })();
