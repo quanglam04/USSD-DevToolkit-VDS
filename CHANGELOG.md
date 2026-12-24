@@ -1,5 +1,17 @@
 # Lịch sử phiên bản
 
+## 0.17.0 – 24/12/2026
+- **Soát lỗi: danh sách gom theo nhóm**, bấm tên nhóm để thu gọn / mở:
+  - Node gọi API (HTTP / HTTP_MENU / MENU)
+  - Nhánh default
+  - Luồng đi (node cụt, không tới được…)
+  - Nhãn cạnh (trùng, chồng nhau, regex…)
+  - Màn hình và menu
+- Mỗi nhóm ghi số lỗi / cảnh báo / gợi ý; nhóm có mức nặng nhất đứng đầu. Có nút **Thu gọn hết / Mở hết**; trạng thái thu gọn được nhớ lại.
+- **Bấm vào bất kỳ chỗ nào trên một dòng** (cả phần mô tả) là nhảy tới vị trí đó trên graph, không cần bấm đúng dòng tiêu đề. Đang bôi đen chữ để copy thì không nhảy.
+- **Trước / Sau** đi lần lượt theo thứ tự dòng trên danh sách. Soát xong thì tô dòng đầu tiên. Dòng đang tô nằm khuất thì danh sách tự cuộn tới; nằm trong nhóm đang thu gọn thì nhóm tự mở ra.
+- **Copy báo cáo** cũng chia theo nhóm.
+
 ## 0.16.0 – 24/12/2026
 - **Soát lỗi: thêm quy ước cho node gọi API** (mức Cảnh báo). Mỗi kết quả đặc biệt phải có nhánh riêng, không để rơi vào default:
   - `@HTTP_MENU` thiếu nhánh `BACK`: khách bấm `#` ở trang đầu (trang 0) thì HTTP_MENU trả về BACK.
