@@ -55,6 +55,22 @@
   }
 
   const contentOf = (n) => String((n.data && n.data.content) || '');
+  // Nhãn cạnh: CMS không cố định tên trường nên gom các trường chữ thường gặp
+  const LABEL_KEYS = ['text', 'label', 'condition', 'value', 'name'];
+  const labelOf = (l) => {
+    const dt = l.data || {};
+    return LABEL_KEYS.filter((k) => ['string', 'number'].includes(typeof dt[k]) && String(dt[k]) !== '').map((k) => String(dt[k])).join('\n');
+  };
+  // Mọi vị trí của needle trong c, không phân biệt hoa thường
+  function indexesOf(c, needle) {
+    const out = [];
+    const lc = c.toLowerCase(), ln = needle.toLowerCase();
+    if (!ln) return out;
+    let i = lc.indexOf(ln);
+    while (i >= 0) { out.push(i); i = lc.indexOf(ln, i + ln.length); }
+    return out;
+  }
+  const hitBounds = (h) => (h ? (h.node || h.link).actualBounds : null);
 
   function find(q, contains) {
     const d = S.d;
@@ -68,8 +84,7 @@
       const c = contentOf(n);
       const roles = [];
       if (contains) {
-        let i = c.indexOf(raw);
-        while (i >= 0) { roles.push({ role: 'contains', i }); i = c.indexOf(raw, i + 1); }
+        for (const i of indexesOf(c, raw)) roles.push({ role: 'contains', i });
       } else {
         let m;
         while ((m = re.exec(c))) roles.push({ role: roleOf(c, m.index, m[1], name, m[2]), i: m.index });
@@ -78,7 +93,22 @@
       if (roles.length) out.push({ node: n, key: n.data.key, roles: roles.sort((a, b) => a.i - b.i).map((r) => ({ role: r.role, snip: snip(c, r.i) })) });
     });
     // Sắp theo ID cho dễ đọc
-    out.sort((a, b) => (Number(a.key) - Number(b.key)) || String(a.key).localeCompare(String(b.key)));
+    const byKey = (a, b) => (Number(a) - Number(b)) || String(a).localeCompare(String(b));
+    out.sort((a, b) => byKey(a.key, b.key));
+    // Chế độ chứa chuỗi: tìm thêm trong nhãn cạnh, xếp sau các node
+    if (contains) {
+      const edges = [];
+      d.links.each((l) => {
+        if (!l.data) return;
+        const c = labelOf(l);
+        const idx = indexesOf(c, raw);
+        if (!idx.length) return;
+        edges.push({ link: l, edge: true, from: l.data.from, to: l.data.to, key: `${l.data.from} → ${l.data.to}`,
+          roles: idx.map((i) => ({ role: 'contains', snip: snip(c, i) })) });
+      });
+      edges.sort((a, b) => byKey(a.from, b.from) || byKey(a.to, b.to));
+      out.push(...edges);
+    }
     return out;
   }
 
@@ -99,14 +129,6 @@
       while ((x = re2.exec(c))) get(x[1]).set.add(n.data.key);
     });
     return m;
-  }
-
-  function orphans() {
-    const rows = [];
-    for (const [name, v] of allVars()) {
-      if (!v.set.size) rows.push({ name, nodes: [...v.use].sort((a, b) => a - b) });
-    }
-    return rows.sort((a, b) => a.name.localeCompare(b.name));
   }
 
   // Gợi ý khi không tìm thấy: biến khác hoa thường / gần giống
@@ -158,7 +180,7 @@
     });
     let holes = '', rings = '', labels = '';
     S.hits.forEach((h, k) => {
-      const b = h.node.actualBounds;
+      const b = hitBounds(h);
       if (!b || !b.isReal()) return;
       const p = d.transformDocToView(new window.go.Point(b.x, b.y));
       const pad = 4;
@@ -166,6 +188,22 @@
       const ww = b.width * d.scale + pad * 2, hh = b.height * d.scale + pad * 2;
       holes += `M${x} ${y}h${ww}v${hh}h${-ww}Z`;
       const cur = k === S.cur;
+      if (h.edge) {
+        // Cạnh: tô đường nối, gắn nhãn ở giữa
+        const l = h.link;
+        if (!l.points || l.points.count < 2) return;
+        const pts = [];
+        l.points.each((pt) => { const v = d.transformDocToView(pt); pts.push(`${v.x},${v.y}`); });
+        rings += `<polyline points="${pts.join(' ')}" fill="none" stroke="${cur ? '#534AB7' : '#7F77DD'}" stroke-width="${cur ? 7 : 5}" stroke-linecap="round" stroke-linejoin="round" opacity=".75"/>`;
+        const mid = l.midPoint ? d.transformDocToView(l.midPoint) : null;
+        if (mid) {
+          const label = 'Chứa · cạnh';
+          const lw = label.length * 7 + 14;
+          labels += `<rect x="${mid.x - lw / 2}" y="${mid.y - 24}" width="${lw}" height="18" rx="4" fill="#534AB7"/>` +
+            `<text x="${mid.x}" y="${mid.y - 11}" fill="#fff" font-size="12" font-family="system-ui,sans-serif" text-anchor="middle">${label}</text>`;
+        }
+        return;
+      }
       rings += `<rect x="${x}" y="${y}" width="${ww}" height="${hh}" rx="6" fill="none" stroke="${cur ? '#534AB7' : '#7F77DD'}" stroke-width="${cur ? 6 : 4}"/>`;
       const label = [...new Set(h.roles.map((o) => ROLE_LABEL[o.role]))].join(' · ');
       const lw = label.length * 7 + 14;
@@ -366,7 +404,7 @@
     S.hits.forEach((h) => h.roles.forEach((r) => { counts[r.role]++; }));
     return {
       type: 'result', q: S.q, contains: S.contains, dim: S.dim, cur: S.cur, counts,
-      hits: S.hits.map((h) => ({ key: h.key, roles: h.roles })),
+      hits: S.hits.map((h) => ({ key: h.key, edge: !!h.edge, roles: h.roles })),
       suggestions: S.hits.length ? [] : suggestions(S.q),
     };
   }
@@ -390,11 +428,11 @@
     const d = S.d;
     if (!d || !S.hits.length) return;
     S.cur = ((k % S.hits.length) + S.hits.length) % S.hits.length;
-    const b = S.hits[S.cur].node.actualBounds;
-    centerOn(b, avoid);
+    const b = hitBounds(S.hits[S.cur]);
+    if (b && b.isReal()) centerOn(b, avoid);
     schedule();
     post(summary());
-    reportCovered(() => S.cur, () => S.hits[S.cur] && S.hits[S.cur].node.actualBounds, avoid);
+    reportCovered(() => S.cur, () => hitBounds(S.hits[S.cur]), avoid);
   }
 
   function centerOn(b, avoid) {
@@ -443,14 +481,14 @@
         const d = findDiagram();
         if (d !== S.d && S.q) off('nav');
         S.d = d;
-        post({ type: 'status', available: !!d, nodes: d ? d.model.nodeDataArray.length : 0, orphans: d ? orphans() : [] });
+        post({ type: 'status', available: !!d, nodes: d ? d.model.nodeDataArray.length : 0 });
         if (d && S.q) post(summary());
       } else if (m.op === 'search') {
         if (D.on) diffOff();
         const q = String(m.q || '').trim();
         if (!q) { off(); return; }
         const d = findDiagram();
-        if (!d) { off(); post({ type: 'status', available: false, nodes: 0, orphans: [] }); return; }
+        if (!d) { off(); post({ type: 'status', available: false, nodes: 0 }); return; }
         if (d !== S.d) { off(); S.d = d; }
         const fresh = !S.q;
         const sameQuery = S.q === q && S.contains === !!m.contains;

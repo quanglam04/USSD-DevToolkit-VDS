@@ -1,5 +1,12 @@
 # Lịch sử phiên bản
 
+## 0.12.0 – 24/12/2026
+- **Tìm: chế độ Chứa chuỗi tốt hơn**
+  - Không phân biệt hoa thường: gõ `success` ra cả `Success`, `SUCCESS`.
+  - Tìm thêm trong **nhãn cạnh**, không chỉ nội dung node. Cạnh khớp được tô lên graph, có mục riêng **Trong nhãn cạnh**, nhảy tới bằng Enter / Shift+Enter như node.
+- Ô tìm ghi rõ tìm được gì: placeholder đổi theo chế độ (tên biến, hay chuỗi bất kỳ khi tích **Chứa chuỗi**).
+- Bỏ danh sách "Biến được dùng nhưng không có node nào gán" khi ô tìm trống, thay bằng dòng hướng dẫn ngắn.
+
 ## 0.11.0 – 23/12/2026
 - **So sánh: đổi chiều đọc kết quả** theo đúng luồng đồng bộ staging → sandbox → UAT → prod. **Nguồn** là bản mới, chuẩn để làm theo; **Đích** là bản cần cập nhật. Kết quả cho biết Đích cần sửa gì để giống Nguồn:
   - Dòng **−** (đỏ) là nội dung đang có ở Đích, dòng **+** (xanh) là nội dung của Nguồn cần đưa sang Đích.
