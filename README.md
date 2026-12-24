@@ -1,4 +1,4 @@
-# USSD DevToolkit (extension, bản 0.12.0)
+# USSD DevToolkit (extension, bản 0.13.0)
 
 Bộ công cụ cho USSD trên CMS (trước đây tên là USSD Auto Test):
 - **Auto test**: tự bấm Emulator, so màn hình trả về với kết quả mong đợi, đánh dấu từng bước đúng/sai và sinh nội dung bug theo format Jira.
@@ -35,7 +35,7 @@ Test case và biến vẫn được giữ lại, vì extension lưu thêm một 
 3. Tải lại (F5) trang CMS.
 
 ## Sử dụng
-Mở nút **DevToolkit** (góc dưới bên trái), rồi bấm **Chú thích** để xem hướng dẫn ngắn.
+Mở nút **DevToolkit** (góc dưới bên trái). Ba công cụ nằm ở ba tab **Test case**, **Tìm**, **So sánh**. Nút **?** trên mỗi màn hiện hướng dẫn cho màn đó; hướng dẫn đầy đủ ở menu **⋯ → Chú thích đầy đủ**.
 
 ## Cập nhật lên bản mới
 Bản 0.9.0 thêm file `graph.js`, nên phải giải nén đủ cả thư mục. Test case và cấu hình cũ vẫn giữ nguyên.

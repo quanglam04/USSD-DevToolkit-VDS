@@ -542,12 +542,52 @@
     .ld .a { background: #dcfce7; color: #14532d; } .ld .r { background: #fee2e2; color: #7f1d1d; text-decoration: line-through; } .ld .c { color: #6b7280; }
     .maybe { font-size: 11px; color: #6d28d9; margin-top: 4px; }
     code { background: #f3f4f6; padding: 0 4px; border-radius: 4px; font-family: ui-monospace, Menlo, Consolas, monospace; }
+    /* Tab công cụ, thanh trên (cố định) và thanh dưới (cố định) của từng màn */
+    .tabs { display: flex; gap: 2px; padding: 6px 10px 0; background: #fff; border-bottom: 1px solid #e5e7eb; }
+    .tabs button { border: 0; background: transparent; padding: 6px 12px 7px; font-size: 12px; font-weight: 600; color: #6b7280; cursor: pointer;
+      border-bottom: 2px solid transparent; margin-bottom: -1px; border-radius: 6px 6px 0 0; }
+    .tabs button:hover { color: #1f2328; background: #f6f7f9; }
+    .tabs button.on { color: #c2410c; border-bottom-color: #e8590c; }
+    .tabs .tdot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #7F77DD; margin-left: 5px; vertical-align: 2px; }
+    .sub { padding: 8px 12px; background: #fff; border-bottom: 1px solid #eef0f3; display: flex; flex-direction: column; gap: 6px; }
+    .sub:empty { display: none; }
+    .sub .row { margin-bottom: 0; }
+    .sub .ttl { font-weight: 600; font-size: 13px; color: #1f2328; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+    .sub .sp { margin-left: auto; }
+    button.b.back { padding: 4px 9px; }
+    button.b.q { width: 26px; padding: 3px 0; border-radius: 13px; font-weight: 600; color: #6b7280; }
+    button.b.q.on { background: #eef2ff; border-color: #a5b4fc; color: #3730a3; }
+    .foot { padding: 8px 12px; background: #fff; border-top: 1px solid #eef0f3; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+    .foot[hidden] { display: none; }
+    .helpbox { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px 10px 8px 26px; margin-bottom: 10px; }
+    .helpbox ol, .helpbox ul { margin: 0; padding: 0; line-height: 1.55; }
+    .helpbox li { margin-bottom: 3px; }
+    .hsec { font-weight: 600; color: #9a3412; margin: 12px 0 4px; }
+    .hsec:first-child { margin-top: 0; }
+    .menu { position: relative; }
+    .menu .pop { position: absolute; right: 0; top: calc(100% + 4px); z-index: 10; background: #fff; border: 1px solid #e5e7eb; border-radius: 8px;
+      box-shadow: 0 8px 20px rgba(0,0,0,.14); padding: 4px; min-width: 170px; display: flex; flex-direction: column; }
+    .menu .pop[hidden] { display: none; }
+    .menu .pop button { border: 0; background: transparent; text-align: left; padding: 7px 10px; font-size: 12px; border-radius: 6px; cursor: pointer; color: #1f2328; }
+    .menu .pop button:hover { background: #f3f4f6; }
+    .recent { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+    .recent button { border: 1px solid #e0defc; background: #f8f7ff; color: #3C3489; border-radius: 12px; padding: 3px 10px; font-size: 11px; cursor: pointer;
+      font-family: ui-monospace, Menlo, Consolas, monospace; }
+    .recent button:hover { background: #EEEDFE; border-color: #AFA9EC; }
+    .recent button .rk { font-family: system-ui, sans-serif; color: #6b7280; margin-left: 4px; }
   </style>
   <button class="fab" id="fab"><span class="dot"></span>DevToolkit</button>
   <div class="schip" id="schip" hidden><button id="schipOpen" title="Mở kết quả tìm"></button><button id="schipOff" title="Tắt tìm (Esc)" aria-label="Tắt tìm">✕</button></div>
   <div class="panel" id="panel" hidden>
     <div class="hd"><b>USSD DevToolkit${APP_VERSION ? ` <span class="ver">v${APP_VERSION}</span>` : ''}</b><span class="hchip" id="hchip" hidden><span class="qn" id="hchipQ"></span><button id="hchipOff" title="Tắt tìm (Esc)" aria-label="Tắt tìm">✕</button></span><span class="env">${HOST}</span><button class="b sm" id="resetPos" title="Đưa panel về vị trí và kích thước mặc định">Đặt lại</button><button class="b" id="close" title="Thu nhỏ">–</button></div>
+    <nav class="tabs" id="tabs">
+      <button data-tab="tc">Test case</button>
+      <button data-tab="search" title="Tìm biến hoặc chuỗi trong kịch bản đang mở (Ctrl+Shift+F)">Tìm</button>
+      <button data-tab="compare" title="So sánh hai lần chụp kịch bản">So sánh</button>
+    </nav>
+    <div class="sub" id="sub"></div>
     <div class="body" id="body"></div>
+    <div class="foot" id="foot" hidden></div>
   </div>`;
 
   const $ = (sel) => shadow.querySelector(sel);
@@ -569,6 +609,70 @@
   let view = { name: 'list' };
   let lastRuns = [];
   let search = '';
+
+  // ---------- Tab công cụ, thanh trên / thanh dưới ----------
+  // Mỗi màn thuộc một tab. Tab Test case nhớ màn con gần nhất (đang sửa case nào, đang ở Cấu hình…)
+  const TAB_OF = { list: 'tc', edit: 'tc', result: 'tc', vars: 'tc', help: 'tc', search: 'search', compare: 'compare' };
+  const tabOf = (v) => TAB_OF[v.name] || 'tc';
+  let tcLast = { name: 'list' };
+  const helpOpen = {};
+  const subEl = $('#sub'), footEl = $('#foot');
+  const BACK_BTN = '<button class="b back" id="goBack" title="Về danh sách (Esc)">‹ Danh sách</button>';
+  const HELP_BTN = '<button class="b q" id="helpQ" title="Hướng dẫn cho màn này">?</button>';
+  function setSub(html) { subEl.innerHTML = html; subEl.dataset.v = view.name; }
+  function setFoot(html) { footEl.hidden = !html; footEl.innerHTML = html || ''; }
+
+  // Khung chú thích của màn đang mở, nằm dưới thanh trên. Bật/tắt không vẽ lại màn (giữ chữ đang gõ)
+  function updateHelp() {
+    const hk = recording && tabOf(view) === 'tc' ? 'list' : view.name;
+    const hq = $('#helpQ');
+    if (hq) { hq.classList.toggle('on', !!helpOpen[hk]); hq.onclick = () => { helpOpen[hk] = !helpOpen[hk]; updateHelp(); }; }
+    let hb = subEl.querySelector(':scope > .helpbox');
+    if (hq && helpOpen[hk] && HELP[hk]) {
+      if (!hb) { hb = document.createElement('div'); hb.className = 'helpbox'; hb.style.cssText = 'margin:0;max-height:38vh;overflow:auto'; subEl.appendChild(hb); }
+      hb.innerHTML = helpList(hk);
+    } else if (hb) hb.remove();
+  }
+
+  async function goList() {
+    if (view.name === 'edit' && leaveEdit) await leaveEdit();
+    view = { name: 'list' }; render();
+  }
+  async function switchTab(t) {
+    const cur = tabOf(view);
+    if (t === 'search') return openSearch();
+    if (t === 'compare') return openCompare();
+    // Bấm lại tab Test case khi đang ở màn con thì về danh sách; từ tab khác sang thì về màn con gần nhất
+    if (cur === 'tc') return view.name === 'list' ? undefined : goList();
+    view = tcLast.name === 'edit' && !cases.some((c) => c.id === tcLast.id) ? { name: 'list' } : tcLast;
+    render();
+  }
+  shadow.querySelectorAll('#tabs [data-tab]').forEach((b) => b.onclick = () => switchTab(b.dataset.tab));
+
+  // Nhớ tab và màn đang mở để mở lại panel (kể cả sau F5) về đúng chỗ
+  let lastViewSaved = '';
+  function rememberView() {
+    const tcv = ['list', 'edit', 'vars', 'help'].includes(tcLast.name) ? { name: tcLast.name, id: tcLast.id } : { name: 'list' };
+    const lv = { tab: tabOf(view), tc: tcv };
+    const js = JSON.stringify(lv);
+    if (js === lastViewSaved) return;
+    lastViewSaved = js; settings.lastView = lv; store.set(K_SETTINGS, settings);
+  }
+  function restoreView() {
+    const lv = settings.lastView;
+    if (!lv) return;
+    lastViewSaved = JSON.stringify(lv);
+    const t = lv.tc || { name: 'list' };
+    tcLast = t.name === 'edit' && !cases.some((c) => c.id === t.id) ? { name: 'list' } : t;
+    if (lv.tab === 'search') { view = { name: 'search' }; vsSend('status'); } else if (lv.tab === 'compare') view = { name: 'compare' };
+    else view = tcLast;
+  }
+
+  // Menu ⋯ đóng khi bấm ra ngoài
+  shadow.addEventListener('click', (e) => {
+    const pop = shadow.querySelector('.menu .pop:not([hidden])');
+    if (pop && !e.composedPath().includes(pop.parentElement)) pop.hidden = true;
+  });
 
   $('#fab').onclick = () => { $('#panel').hidden = !$('#panel').hidden; updateChips(); };
   $('#close').onclick = () => { $('#panel').hidden = true; updateChips(); };
@@ -606,7 +710,7 @@
 
   function render() {
     const body = $('#body');
-    const key = recording ? 'rec' : view.name + ':' + (view.id || view.caseId || '');
+    const key = recording && tabOf(view) === 'tc' ? 'rec' : view.name + ':' + (view.id || view.caseId || '');
     if (lastViewKey) scrollMem[lastViewKey] = body.scrollTop;
     const active = shadow.activeElement;
     const activeSel = active && active.id ? '#' + active.id : null;
@@ -614,7 +718,21 @@
     const prevKey = lastViewKey;
     body.oninput = null; body.onchange = null;
     body.classList.toggle('anim', key !== prevKey); // chỉ hiệu ứng khi chuyển màn, không nháy khi cập nhật
+    if (key !== prevKey) setFoot('');
     renderView(body);
+    if (tabOf(view) === 'tc') tcLast = view;
+    // Tab đang mở; chấm tím trên tab nào đang tô lên graph
+    shadow.querySelectorAll('#tabs [data-tab]').forEach((b) => {
+      const t = b.dataset.tab;
+      b.classList.toggle('on', t === tabOf(view));
+      const lit = (t === 'search' && vs.active) || (t === 'compare' && cmp.shown);
+      const dot = b.querySelector('.tdot');
+      if (lit && !dot) b.insertAdjacentHTML('beforeend', '<span class="tdot"></span>'); else if (!lit && dot) dot.remove();
+    });
+    // Nút ← Danh sách và ? (chú thích của màn đang mở) trên thanh trên
+    const gb = $('#goBack'); if (gb) gb.onclick = goList;
+    updateHelp();
+    rememberView();
     updateChips();
     body.scrollTop = scrollMem[key] || 0;
     lastViewKey = key;
@@ -625,16 +743,17 @@
   }
 
   function renderView(body) {
-    if (recording) return renderRecording(body);
+    if (recording && tabOf(view) === 'tc') return renderRecording(body);
     ({ list: renderList, edit: renderEdit, result: renderResult, vars: renderVars, help: renderHelp, search: renderSearch, compare: renderCompare }[view.name] || renderList)(body);
   }
 
   function renderRecording(body) {
+    setSub(`<div class="row"><span class="rec">● Đang ghi</span><span class="muted">${recording.steps.length} bước</span>
+      <span class="sp"></span><button class="b p" id="stopRec">Dừng & lưu</button><button class="b" id="cancelRec">Huỷ</button>${HELP_BTN}</div>`);
     body.innerHTML = `
-      <div class="row"><span class="rec">Đang ghi</span><span class="muted">Bấm tay trên Emulator như bình thường. Mỗi lần Send sẽ được ghi lại.</span></div>
+      <div class="row"><span class="muted">Bấm tay trên Emulator như bình thường. Mỗi lần Send sẽ được ghi lại.</span></div>
       <div class="row"><label class="inline"><input type="checkbox" id="recNum" ${settings.recordNumbers ? 'checked' : ''}> Tự đổi số liệu thành {số}</label></div>
-      ${recording.steps.map((s, i) => `<div class="step"><b>${i + 1}. ${esc(s.input)}</b><pre>${esc(s.expect)}</pre></div>`).join('') || '<div class="muted">Chưa có bước nào.</div>'}
-      <div class="row"><button class="b p" id="stopRec">Dừng & lưu</button><button class="b" id="cancelRec">Huỷ</button></div>`;
+      ${recording.steps.map((s, i) => `<div class="step"><b>${i + 1}. ${esc(s.input)}</b><pre>${esc(s.expect)}</pre></div>`).join('') || '<div class="muted">Chưa có bước nào.</div>'}`;
     $('#recNum').onchange = async (e) => { settings.recordNumbers = e.target.checked; await store.set(K_SETTINGS, settings); };
     $('#stopRec').onclick = async () => {
       const tc = { id: uid(), name: 'Case mới (ghi lại)', group: '', jira: '', msisdn: '', steps: recording.steps };
@@ -735,24 +854,29 @@
         ${closed ? '' : `<div class="fbody">${sortedChildren(node).map((c) => folderHtml(c, level + 1)).join('')}${node.cases.map(card).join('')}</div>`}
       </div>`;
     };
-    body.innerHTML = `
-      ${runbar}
+    // Thanh trên: nút chính + ô lọc luôn hiện khi cuộn; nút ít dùng gom vào menu ⋯
+    setSub(`
       <div class="row">
         <button class="b p" id="new">+ Case mới</button>
         <button class="b r" id="rec">Record</button>
         <button class="b" id="runAll" ${dis}>Chạy tất cả</button>
-        <button class="b" id="vars">Cấu hình</button>
-        <button class="b" id="vsOpen" title="Tìm biến hoặc chuỗi trong kịch bản đang mở (Ctrl+Shift+F)">Tìm biến</button>
-        <button class="b" id="cmpOpen" title="So sánh hai lần chụp kịch bản (trước/sau khi sửa, staging/UAT)">So sánh</button>
-        <button class="b" id="exp">Export</button>
-        <button class="b" id="imp">Import</button>
-        <button class="b" id="help">Chú thích</button>
+        <span class="sp"></span>
+        <div class="menu"><button class="b" id="more" title="Cấu hình, Export, Import, Chú thích">⋯</button>
+          <div class="pop" id="morePop" hidden>
+            <button id="vars">Cấu hình biến (${esc(HOST)})</button>
+            <button id="exp">Export tất cả case</button>
+            <button id="imp">Import từ file…</button>
+            <button id="help">Chú thích đầy đủ</button>
+          </div></div>
+        ${HELP_BTN}
         <input type="file" id="file" accept=".json,application/json" hidden>
       </div>
       <div class="row">
-        <input class="f" id="search" placeholder="Tìm theo tên, mã Jira, nhóm, ghi chú…" value="${esc(search)}" style="flex:1">
+        <input class="f" id="search" placeholder="Lọc theo tên, mã Jira, nhóm, ghi chú…" value="${esc(search)}" style="flex:1">
         <label class="inline"><input type="checkbox" id="cont" ${settings.continueOnFail ? 'checked' : ''}> Chạy hết khi gặp lỗi</label>
-      </div>
+      </div>`);
+    body.innerHTML = `
+      ${runbar}
       ${folderPaths.length > 1 ? `<div class="row" style="justify-content:flex-end;margin-bottom:0">
         <button class="b sm" id="expandAll">Mở hết</button><button class="b sm" id="collapseAll">Đóng hết</button></div>` : ''}
       ${list.length ? sortedChildren(tree).map((n) => folderHtml(n, 0)).join('')
@@ -836,10 +960,11 @@
     const ca = $('#collapseAll'); if (ca) ca.onclick = async () => {
       settings.collapsed = {}; for (const k of allPaths(buildTree(cases))) settings.collapsed[k] = true; await saveSettings(); render();
     };
+    const morePop = $('#morePop');
+    $('#more').onclick = () => { morePop.hidden = !morePop.hidden; };
+    morePop.addEventListener('click', () => { morePop.hidden = true; }); // chọn một mục thì đóng menu
     $('#vars').onclick = () => { view = { name: 'vars' }; render(); };
     $('#help').onclick = () => { view = { name: 'help' }; render(); };
-    $('#vsOpen').onclick = () => openSearch();
-    $('#cmpOpen').onclick = () => openCompare();
     $('#exp').onclick = () => {
       downloadJson(cases.map((c) => ({ ...c, group: normGroup(c.group) })), `ussd-testcases-${new Date().toISOString().slice(0, 10)}.json`);
     };
@@ -878,6 +1003,11 @@
     const tc = cases.find((c) => c.id === view.id);
     if (!tc) { view = { name: 'list' }; return render(); }
     const groupNames = allPaths(buildTree(cases.filter((c) => normGroup(c.group)))).sort();
+    setSub(`<div class="row">${BACK_BTN}<span class="ttl" title="${esc(tc.name)}">Sửa case: ${esc(tc.name)}</span>
+      <span class="sp"></span><span class="saved" id="saved" style="margin-left:0"></span>
+      <button class="b p" id="runThis" ${running ? 'disabled' : ''} title="Ctrl+Enter">Run</button>${HELP_BTN}</div>`);
+    setFoot(`<button class="b" id="add">+ Thêm bước</button><span class="muted">${tc.steps.length} bước</span>
+      <span class="kbd" style="margin-left:auto">Tự lưu · Esc: quay lại · Ctrl+Enter: chạy</span>`);
     body.innerHTML = `
       <label>Tên case</label><input class="f" id="name" value="${esc(tc.name)}">
       <div class="row" style="margin-top:4px">
@@ -899,14 +1029,7 @@
             <button class="b" data-rm="${i}">Xoá</button>
           </div>
           <textarea class="f" data-k="expect" placeholder="Màn hình mong đợi">${esc(s.expect)}</textarea>
-        </div>`).join('')}</div>
-      <div class="row">
-        <button class="b" id="add">+ Thêm bước</button>
-        <button class="b p" id="runThis" ${running ? 'disabled' : ''}>Run</button>
-        <button class="b" id="back">Danh sách</button>
-        <span class="kbd">Tự lưu · Esc: quay lại · Ctrl+Enter: chạy</span>
-        <span class="saved" id="saved"></span>
-      </div>`;
+        </div>`).join('')}</div>`;
     const collect = () => {
       tc.name = $('#name').value.trim() || 'Case';
       tc.group = normGroup($('#group').value);
@@ -932,6 +1055,7 @@
       clearTimeout(t);
       t = setTimeout(async () => {
         collect(); await saveCases();
+        const tt = subEl.querySelector('.ttl'); if (tt) { tt.textContent = `Sửa case: ${tc.name}`; tt.title = tc.name; }
         const sv = $('#saved'); if (sv) { sv.textContent = 'Đã lưu'; setTimeout(() => { if ($('#saved')) $('#saved').textContent = ''; }, 1200); }
       }, 400);
     };
@@ -940,7 +1064,6 @@
     leaveEdit = async () => { clearTimeout(t); collect(); clean(); await saveCases(); };
     runEdit = async () => { await leaveEdit(); runMany([tc], { openResult: true }); };
     $('#runThis').onclick = runEdit;
-    $('#back').onclick = async () => { await leaveEdit(); view = { name: 'list' }; render(); };
   }
 
   function actualHtml(r) {
@@ -961,16 +1084,17 @@
     const passed = lastRuns.filter((r) => r.passed).length;
     const failed = lastRuns.filter((r) => r.done && !r.passed && !r.stopped).length;
     const stopped = lastRuns.filter((r) => r.stopped).length;
-    body.innerHTML = `
-      <div class="sum">
+    // Tổng kết PASS/FAIL và Dừng / Chạy lại nằm ở thanh trên, luôn thấy khi cuộn qua nhiều case
+    setSub(`<div class="row">${BACK_BTN}<span class="ttl">Kết quả</span>
         ${view.running ? '<span class="chip run">Đang chạy…</span>' : ''}
         <span class="chip pass">${passed} PASS</span>
         <span class="chip fail">${failed} FAIL</span>
         ${stopped ? `<span class="chip stop">${stopped} đã dừng</span>` : ''}
         <span class="muted">/ ${total} case</span>
-        <span style="margin-left:auto"></span>
-        ${view.running ? '<button class="b r" id="stop">Dừng</button>' : '<button class="b g" id="rerun">Chạy lại</button>'}
-      </div>
+        <span class="sp"></span>
+        ${view.running ? '<button class="b r" id="stop">Dừng</button>' : (total ? '<button class="b g" id="rerun">Chạy lại</button>' : '')}${HELP_BTN}</div>`);
+    body.innerHTML = `
+      ${total ? '' : '<div class="muted">Chưa có kết quả chạy trong phiên này.</div>'}
       ${lastRuns.map((run, ri) => `
         <div class="case ${run.stopped ? 'stopped' : (run.passed ? 'pass' : (run.done ? 'fail' : 'running'))}">
           <div class="t">${esc(run.caseName)} ${jiraTag(run.jira)} ${run.stopped ? '<span class="st stop">Đã dừng</span>' : ''}</div>
@@ -991,8 +1115,7 @@
               </div>` : ''}
             </div>`).join('')}
           ${run.done && !run.passed && !run.stopped && run.results.length ? `<div class="row" style="margin:8px 0 0"><button class="b p" data-bug="${ri}">Copy bug</button></div>` : ''}
-        </div>`).join('')}
-      <div class="row"><button class="b" id="back">Danh sách</button></div>`;
+        </div>`).join('')}`;
     body.querySelectorAll('[data-stop]').forEach((a) => a.addEventListener('click', (e) => e.stopPropagation()));
     body.querySelectorAll('[data-toggle]').forEach((el) => el.onclick = () => {
       const [ri, si] = el.dataset.toggle.split(':').map(Number);
@@ -1006,7 +1129,6 @@
     });
     const stop = $('#stop'); if (stop) stop.onclick = () => { stopRun(); stop.disabled = true; stop.textContent = 'Đang dừng…'; };
     const rerun = $('#rerun'); if (rerun) rerun.onclick = () => runMany(lastRuns.map((r) => cases.find((c) => c.id === r.caseId)).filter(Boolean), { openResult: true });
-    $('#back').onclick = () => { view = { name: 'list' }; render(); };
   }
 
   function renderVars(body) {
@@ -1016,7 +1138,10 @@
     if (!rows.some((v) => v.name === 'PIN')) rows.splice(1, 0, { name: 'PIN', value: '', secret: true });
     const FIXED = ['MSISDN', 'PIN'];
     const lim = limits();
+    setSub(`<div class="row">${BACK_BTN}<span class="ttl">Cấu hình · ${esc(HOST)}</span><span class="sp"></span>${HELP_BTN}</div>`);
     const draw = () => {
+      setFoot(`<button class="b" id="addVar">+ Thêm biến</button><span class="sp" style="margin-left:auto"></span>
+        <span class="muted">Chưa lưu thì thay đổi không có tác dụng</span><button class="b p" id="saveVar">Lưu</button>`);
       body.innerHTML = `
         <div class="muted" style="margin-bottom:8px">Cấu hình cho môi trường <b>${esc(HOST)}</b>, áp dụng cho mọi test case.
           <b>MSISDN</b> được tự điền vào Emulator trước mỗi case. Các biến khác dùng trong bước bằng <code>#TÊN</code>, vd <code>#PIN</code>.</div>
@@ -1041,12 +1166,7 @@
               <td style="width:50px">${fixed ? '' : `<button class="b" data-x="${i}">Xoá</button>`}</td></tr>`;
           }).join('')}
         </table>
-        <div class="row" style="margin-top:8px">
-          <button class="b" id="addVar">+ Thêm biến</button>
-          <button class="b p" id="saveVar">Lưu</button>
-          <button class="b" id="back">Danh sách</button>
-        </div>
-        <div class="muted">Tên biến gồm chữ in hoa, số, dấu gạch dưới. Biến "Ẩn" (vd PIN) hiện dạng ***; khi Record, PIN gõ tay tự đổi thành #PIN.</div>`;
+        <div class="muted" style="margin-top:8px">Tên biến gồm chữ in hoa, số, dấu gạch dưới. Biến "Ẩn" (vd PIN) hiện dạng ***; khi Record, PIN gõ tay tự đổi thành #PIN.</div>`;
       // Đọc giá trị đang nhập trên màn hình vào rows (chỉ các dòng đang hiển thị)
       const sync = () => {
         lim.slowSec = Math.max(1, parseFloat($('#limSlow').value) || 5);
@@ -1075,33 +1195,55 @@
         await store.set(K_SETTINGS, settings);
         view = { name: 'list' }; render(); toast(`Đã lưu cấu hình cho ${HOST}.`);
       };
-      $('#back').onclick = () => { view = { name: 'list' }; render(); };
     };
     draw();
   }
 
+  // Chú thích theo từng màn: nút ? trên thanh trên hiện phần của màn đang mở; màn Chú thích gộp tất cả
+  const HELP = {
+    list: ['Danh sách test case', [
+      'Mở khung <b>Emulator</b> trên CMS trước khi dùng.',
+      '<b>Record</b>: bấm tay trên Emulator, mỗi lần Send được ghi lại. Xong bấm <b>Dừng & lưu</b>.',
+      '<b>Thư mục</b>: ô Nhóm dùng dấu <code>-</code> để phân cấp, vd <code>Blackswan - FAQ</code> là thư mục FAQ nằm trong Blackswan. Mỗi thư mục có Run, Đổi tên, Export, Xoá (áp dụng cho cả thư mục con).',
+      'Bấm vào một case để xem và sửa. Bấm <b>Run</b> để chạy, <b>Chạy tất cả</b> để chạy các case đang hiển thị.',
+      'Mã Jira bấm được để mở ticket. Nhãn PASS/FAIL là kết quả lần chạy gần nhất, bấm để xem chi tiết.',
+      'Menu <b>⋯</b>: <b>Cấu hình</b> biến theo môi trường, <b>Export / Import</b> để sao lưu và chia sẻ bộ test case.',
+      'Kéo thanh tiêu đề để di chuyển panel, kéo góc dưới bên phải để đổi kích thước. <b>Đặt lại</b> để về mặc định. Mở lại panel (kể cả sau F5) sẽ về đúng tab và màn đang dùng dở.',
+    ]],
+    edit: ['Sửa case', [
+      'Kiểu so: <b>chứa</b>, <b>khớp chính xác</b>, <b>không chứa</b>, <b>regex</b>, <b>không kiểm</b>.',
+      'Phần thay đổi trong màn hình: <code>{số}</code> (số, vd 65,200), <code>{chữ}</code> (một từ, không được trống), <code>{bất kỳ}</code> (gì cũng được).',
+      'Dùng biến trong ô phím gửi: <code>#PIN</code>, <code>#TÊN</code> (khai báo ở <b>Cấu hình</b>).',
+      'Tự lưu khi gõ. Phím tắt: <b>Esc</b> quay lại danh sách, <b>Ctrl+Enter</b> chạy case đang sửa.',
+    ]],
+    result: ['Kết quả chạy', [
+      'Xanh là đúng, đỏ là sai, vàng là phản hồi chậm (ngưỡng đặt ở Cấu hình). Dòng khác mong đợi được tô đỏ. Bấm vào một bước để xem chi tiết.',
+      'Luật chung luôn bật: báo sai nếu màn hình chỉ có "Success", báo bảo trì/timeout, còn biến chưa thay giá trị (vd <code>#MENU_NAME</code>), dấu nháy bị nhân đôi, lỗi font, menu có lựa chọn trùng nhau, số sai định dạng (vd <code>11,,951</code>), hoặc màn hình vượt giới hạn ký tự (dài quá ngưỡng hoặc bị cắt thành "...").',
+      'Lỗi biến chưa thay giá trị có nút <b>Tìm trong kịch bản</b> để xem biến đó nằm ở node nào.',
+      '<b>Copy bug</b>: copy nội dung theo format Jira, dán thẳng lên Jira.',
+    ]],
+    vars: ['Cấu hình', [
+      'Mỗi môi trường một bảng biến dùng chung cho mọi case. <b>MSISDN</b> tự điền vào Emulator trước mỗi case; <b>PIN</b> và biến khác dùng trong bước bằng <code>#PIN</code>, <code>#TÊN</code>.',
+      'Biến <b>Ẩn</b> (vd PIN) hiện dạng ***; khi Record, PIN gõ tay tự đổi thành <code>#PIN</code>.',
+      'Bấm <b>Lưu</b> ở thanh dưới để áp dụng.',
+    ]],
+    search: ['Tìm', [
+      'Gõ tên biến: các node trong kịch bản đang mở có dùng biến đó được chiếu sáng, phần còn lại làm mờ. Nhãn <b>Gán</b> (<code>#VAR:</code>, <code>ctx.put</code>), <b>Dùng</b> (<code>#VAR</code>), <b>Rẽ</b> (<code>?VAR</code>).',
+      'Tích <b>Chứa chuỗi</b> (hoặc <b>Alt+C</b> trong ô tìm) để tìm chữ bất kỳ, không phân biệt hoa thường, trong nội dung node và nhãn cạnh.',
+      'Bấm một dòng hoặc <b>Enter</b> / <b>Shift+Enter</b> để nhảy tới. Ô tìm trống thì hiện các lần tìm gần đây.',
+      'Mở nhanh bằng <b>Ctrl+Shift+F</b>. Chỉ đọc, không sửa graph. Tắt tô bằng <b>Esc</b> hoặc ✕.',
+    ]],
+    compare: ['So sánh', [
+      'Bấm <b>Chụp</b> ở ô Nguồn và ô Đích (mỗi lần chụp lấy kịch bản đang mở), rồi <b>Đối chiếu</b>. Nguồn là bản mới (vd staging), Đích là bản cần cập nhật (vd sandbox). Hai ô dùng chung mọi tab và môi trường.',
+      'Kết quả cho biết Đích cần sửa gì để giống Nguồn: dòng − là nội dung của Đích, dòng + là nội dung của Nguồn; node cần thêm, cần xoá; cạnh đổi nhãn / đổi đích.',
+      'Mở bản Đích hoặc Nguồn thì thay đổi được tô lên graph: cam là sửa, xanh là cần thêm, đỏ là cần xoá; node chỉ có ở bản kia vẽ nét đứt. Nhảy qua từng thay đổi bằng Trước / Sau.',
+      '<b>Copy báo cáo</b> để dán vào Jira / checklist deploy.',
+    ]],
+  };
+  const helpList = (key) => `<ol>${HELP[key][1].map((x) => `<li>${x}</li>`).join('')}</ol>`;
   function renderHelp(body) {
-    body.innerHTML = `
-      <ol class="help">
-        <li>Mở khung <b>Emulator</b> trên CMS trước khi dùng.</li>
-        <li><b>Record</b>: bấm tay trên Emulator, mỗi lần Send được ghi lại. Xong bấm <b>Dừng & lưu</b>.</li>
-        <li><b>Thư mục</b>: ô Nhóm dùng dấu <code>-</code> để phân cấp, vd <code>Blackswan - FAQ</code> là thư mục FAQ nằm trong Blackswan. Mỗi thư mục có Run, Đổi tên, Export, Xoá (áp dụng cho cả thư mục con).</li>
-        <li>Bấm vào một case để xem và sửa. Bấm <b>Run</b> để chạy, <b>Chạy tất cả</b> để chạy các case đang hiển thị.</li>
-        <li>Kiểu so: <b>chứa</b>, <b>khớp chính xác</b>, <b>không chứa</b>, <b>regex</b>, <b>không kiểm</b>.</li>
-        <li>Phần thay đổi trong màn hình: <code>{số}</code> (số, vd 65,200), <code>{chữ}</code> (một từ, không được trống), <code>{bất kỳ}</code> (gì cũng được).</li>
-        <li><b>Cấu hình</b>: mỗi môi trường một bảng biến dùng chung cho mọi case. <b>MSISDN</b> tự điền vào Emulator trước mỗi case; <b>PIN</b> và biến khác dùng trong bước bằng <code>#PIN</code>, <code>#TÊN</code>.</li>
-        <li>Kết quả: xanh là đúng, đỏ là sai, vàng là phản hồi chậm (ngưỡng đặt ở tab Cấu hình). Dòng khác mong đợi được tô đỏ. Bấm vào một bước để xem chi tiết.</li>
-        <li>Luật chung luôn bật: báo sai nếu màn hình chỉ có "Success", báo bảo trì/timeout, còn biến chưa thay giá trị (vd <code>#MENU_NAME</code>), dấu nháy bị nhân đôi, lỗi font, menu có lựa chọn trùng nhau, số sai định dạng (vd <code>11,,951</code>), hoặc màn hình vượt giới hạn ký tự (dài quá ngưỡng hoặc bị cắt thành "...").</li>
-        <li><b>Tìm biến</b> (Ctrl+Shift+F): gõ tên biến, các node trong kịch bản đang mở có dùng biến đó được chiếu sáng, phần còn lại làm mờ. Nhãn <b>Gán</b> (<code>#VAR:</code>, <code>ctx.put</code>), <b>Dùng</b> (<code>#VAR</code>), <b>Rẽ</b> (<code>?VAR</code>). Tích <b>Chứa chuỗi</b> để tìm chữ bất kỳ (không phân biệt hoa thường) trong nội dung node và nhãn cạnh. Bấm một dòng hoặc Enter / Shift+Enter để nhảy tới. Chỉ đọc, không sửa graph. Tắt bằng Esc hoặc ✕.</li>
-        <li><b>So sánh</b>: bấm <b>Chụp</b> ở ô Nguồn và ô Đích (mỗi lần chụp lấy kịch bản đang mở), rồi <b>Đối chiếu</b>. Nguồn là bản mới (vd staging), Đích là bản cần cập nhật (vd sandbox). Kết quả cho biết Đích cần sửa gì để giống Nguồn: dòng − là nội dung của Đích, dòng + là nội dung của Nguồn; node cần thêm, cần xoá; cạnh đổi nhãn/đổi đích. Hai ô dùng chung mọi tab và môi trường. Mở bản Đích hoặc Nguồn thì thay đổi được tô lên graph: cam là sửa, xanh là cần thêm, đỏ là cần xoá; node chỉ có ở bản kia vẽ nét đứt. <b>Copy báo cáo</b> để dán vào Jira.</li>
-        <li>Mã Jira bấm được để mở ticket. Nhãn PASS/FAIL ở danh sách là kết quả lần chạy gần nhất.</li>
-        <li><b>Copy bug</b>: copy nội dung theo format Jira, dán thẳng lên Jira.</li>
-        <li><b>Export / Import</b>: sao lưu và chia sẻ bộ test case.</li>
-        <li>Trang sửa case tự lưu. Phím tắt: <b>Esc</b> quay lại danh sách, <b>Ctrl+Enter</b> chạy case đang sửa.</li>
-        <li>Kéo thanh tiêu đề để di chuyển panel, kéo góc dưới bên phải để đổi kích thước. <b>Đặt lại</b> để về mặc định.</li>
-      </ol>
-      <div class="row" style="margin-top:10px"><button class="b" id="back">Danh sách</button></div>`;
-    $('#back').onclick = () => { view = { name: 'list' }; render(); };
+    setSub(`<div class="row">${BACK_BTN}<span class="ttl">Chú thích</span></div>`);
+    body.innerHTML = `<div class="help">${Object.keys(HELP).map((k) => `<div class="hsec">${HELP[k][0]}</div><div class="helpbox">${helpList(k)}</div>`).join('')}</div>`;
   }
 
 
@@ -1202,17 +1344,40 @@
     return t.replace(new RegExp(en, contains ? 'gi' : 'g'), (x) => `<mark>${x}</mark>`);
   }
 
+  // Lần tìm gần đây (tối đa 5), hiện khi ô tìm trống. Chỉ lưu khi đã dừng gõ và có kết quả, để không lưu chữ gõ dở
+  let vsRecentTimer = null;
+  function vsRemember(q, contains) {
+    q = String(q || '').trim();
+    if (!q) return;
+    const list = (settings.vsRecent || []).filter((x) => !(x.q === q && !!x.contains === !!contains));
+    list.unshift({ q, contains: !!contains });
+    settings.vsRecent = list.slice(0, 5);
+    store.set(K_SETTINGS, settings);
+  }
+  function vsSetContains(on) {
+    settings.vsContains = !!on;
+    const cb = $('#vsContains'); if (cb) cb.checked = !!on;
+    const i = $('#sq'); if (i) i.placeholder = vsPlaceholder();
+    store.set(K_SETTINGS, settings);
+    if (vs.text.trim()) vsSearch(vs.text);
+  }
+
   function renderSearch(body) {
     const r = vs.result;
     const q = vs.text;
     let main = '';
+    let nav = '';
+    const hitName = (h) => (h.edge ? `Cạnh ${h.key}` : `ID ${h.key}`);
     if (vs.available === false) {
-      main = `<div class="muted" style="margin-top:10px">Không thấy kịch bản trên trang này. Mở một kịch bản (Config USSD → Edit) rồi bấm <b>Thử lại</b>.</div>
+      main = `<div class="muted">Không thấy kịch bản trên trang này. Mở một kịch bản (Config USSD → Edit) rồi bấm <b>Thử lại</b>.</div>
         <div class="row" style="margin-top:8px"><button class="b" id="vsRetry">Thử lại</button></div>`;
     } else if (vs.available === null && !r) {
-      main = '<div class="muted" style="margin-top:10px">Đang đọc kịch bản…</div>';
+      main = '<div class="muted">Đang đọc kịch bản…</div>';
     } else if (!String(q).trim()) {
-      main = `<div class="muted" style="margin-top:10px">Gõ tên biến để xem nó được <b>gán</b> / <b>dùng</b> / <b>rẽ</b> ở node nào. Muốn tìm chữ bất kỳ (tên API, mã lỗi, câu trên màn hình) thì tích <b>Chứa chuỗi</b>: tìm cả trong nội dung node lẫn nhãn cạnh, không phân biệt hoa thường.</div>`;
+      const rc = settings.vsRecent || [];
+      main = `${rc.length ? `<div class="vsec" style="margin-top:0">Tìm gần đây</div>
+          <div class="recent">${rc.map((x, i) => `<button data-vsrecent="${i}" title="${x.contains ? 'Chứa chuỗi' : 'Tên biến'}">${esc(x.q)}${x.contains ? '<span class="rk">chuỗi</span>' : ''}</button>`).join('')}</div>` : ''}
+        <div class="muted" style="margin-top:${rc.length ? 12 : 0}px">Gõ tên biến để xem nó được <b>gán</b> / <b>dùng</b> / <b>rẽ</b> ở node nào. Muốn tìm chữ bất kỳ (tên API, mã lỗi, câu trên màn hình) thì tích <b>Chứa chuỗi</b> (Alt+C): tìm cả trong nội dung node lẫn nhãn cạnh, không phân biệt hoa thường.</div>`;
     } else if (r) {
       const c = r.counts;
       const noSet = !r.contains && r.hits.length && !c.set;
@@ -1220,7 +1385,6 @@
       const sumTxt = r.contains
         ? `${nNode} node${nEdge ? ` · ${nEdge} cạnh` : ''} · ${c.contains} chỗ chứa`
         : `${r.hits.length} node · ${c.set} gán · ${c.use} dùng · ${c.route} rẽ`;
-      const hitName = (h) => (h.edge ? `Cạnh ${h.key}` : `ID ${h.key}`);
       const rows = [];
       r.hits.forEach((h, k) => h.roles.forEach((ro) => rows.push({ k, key: h.key, edge: !!h.edge, role: ro.role, snip: ro.snip })));
       const secOf = (title, list, empty) => `<div class="vsec">${title} (${list.length})</div>
@@ -1230,57 +1394,70 @@
       const sec = (role) => secOf(ROLE_NAME[role], rows.filter((x) => x.role === role), role === 'set' ? 'Không có node nào gán biến này' : 'Không có');
       const secContains = () => secOf('Trong nội dung node', rows.filter((x) => !x.edge), 'Không có') +
         (nEdge ? secOf('Trong nhãn cạnh', rows.filter((x) => x.edge), 'Không có') : '');
+      // Tổng kết + Trước / Sau nằm ở thanh trên, luôn thấy khi cuộn danh sách kết quả
+      if (r.hits.length) {
+        nav = `<div class="vnav"><span class="vsum ${noSet ? 'warn' : ''}" style="margin:0;padding:3px 8px">${esc(sumTxt)}</span><span class="sp"></span>
+          <button class="b sm" id="vsPrev" title="Shift+Enter">‹ Trước</button><span class="muted">${r.cur + 1}/${r.hits.length} · ${esc(hitName(r.hits[r.cur]))}</span><button class="b sm" id="vsNext" title="Enter">Sau ›</button></div>`;
+      }
       main = r.hits.length ? `
-        <div class="vsum ${noSet ? 'warn' : ''}">${esc(sumTxt)}</div>
-        ${noSet ? '<div class="note w" style="margin:-4px 0 6px">Không node nào gán biến này trong kịch bản đang mở. Có thể nó đến từ Load field của API, từ kịch bản khác, hoặc chưa được gán (lỗi).</div>' : ''}
-        <div class="vnav"><button class="b sm" id="vsPrev" title="Shift+Enter">‹ Trước</button><span class="muted">${r.cur + 1}/${r.hits.length} · ${esc(hitName(r.hits[r.cur]))}</span><button class="b sm" id="vsNext" title="Enter">Sau ›</button></div>
-        ${r.covered ? '<div class="note w" style="margin-top:4px">Node này nằm sát mép kịch bản nên đang bị panel che. Kéo panel sang bên hoặc bấm – để thu nhỏ.</div>' : ''}
+        ${noSet ? '<div class="note w" style="margin:0 0 6px">Không node nào gán biến này trong kịch bản đang mở. Có thể nó đến từ Load field của API, từ kịch bản khác, hoặc chưa được gán (lỗi).</div>' : ''}
+        ${r.covered ? '<div class="note w" style="margin:0 0 6px">Node này nằm sát mép kịch bản nên đang bị panel che. Kéo panel sang bên hoặc bấm – để thu nhỏ.</div>' : ''}
         ${r.contains ? secContains() : sec('set') + sec('use') + sec('route')}`
-        : `<div class="vsum warn">${r.contains ? 'Không có node hay nhãn cạnh nào chứa chuỗi' : 'Không có node nào dùng biến'} "${esc(r.q)}"</div>
+        : `<div class="vsum warn" style="margin-top:0">${r.contains ? 'Không có node hay nhãn cạnh nào chứa chuỗi' : 'Không có node nào dùng biến'} "${esc(r.q)}"</div>
            ${!r.contains && r.suggestions && r.suggestions.length ? `<div class="vsec">Có phải bạn tìm</div>
              ${r.suggestions.map((x) => `<div class="vrow" data-vsq="${esc(x.name)}"><span class="vid">#${esc(x.name)}</span><span class="muted">node ${esc(x.nodes.join(', '))}</span></div>`).join('')}` : ''}
-           ${r.contains ? '' : '<div class="muted" style="margin-top:6px">Tìm theo tên API, mã lỗi hoặc câu chữ trên màn hình thì tích <b>Chứa chuỗi</b>.</div>'}`;
+           ${r.contains ? '' : '<div class="muted" style="margin-top:6px">Tìm theo tên API, mã lỗi hoặc câu chữ trên màn hình thì tích <b>Chứa chuỗi</b> (Alt+C).</div>'}`;
+      // Có kết quả và đã dừng gõ một lúc thì lưu vào "Tìm gần đây"
+      clearTimeout(vsRecentTimer);
+      if (r.hits.length) vsRecentTimer = setTimeout(() => { if (vs.result && vs.result.q === r.q && vs.text.trim() === r.q) vsRemember(r.q, r.contains); }, 1500);
     } else {
-      main = '<div class="muted" style="margin-top:10px">Đang tìm…</div>';
+      main = '<div class="muted">Đang tìm…</div>';
     }
-    // Ô tìm và hai ô tích chỉ dựng một lần; khi có kết quả mới chỉ vẽ lại phần bên dưới để không làm mất chữ đang gõ
-    if (!body.querySelector('#sq') || !body.querySelector('#vsMain')) {
-      body.innerHTML = `
-        <div class="row" style="margin-bottom:4px">
+    // Ô tìm và hai ô tích ở thanh trên, chỉ dựng một lần để không làm mất chữ đang gõ
+    if (subEl.dataset.v !== 'search' || !$('#sq')) {
+      setSub(`
+        <div class="row">
           <input class="f" id="sq" placeholder="${esc(vsPlaceholder())}" value="${esc(q)}" style="flex:1" autocomplete="off" spellcheck="false">
-          <button class="b" id="vsClear" title="Tắt tìm (Esc)" aria-label="Tắt tìm">✕</button>
+          <button class="b" id="vsClear" title="Tắt tìm (Esc)" aria-label="Tắt tìm">✕</button>${HELP_BTN}
         </div>
         <div class="row" style="gap:14px">
-          <label class="inline"><input type="checkbox" id="vsContains" ${settings.vsContains ? 'checked' : ''}> Chứa chuỗi</label>
+          <label class="inline" title="Alt+C"><input type="checkbox" id="vsContains" ${settings.vsContains ? 'checked' : ''}> Chứa chuỗi</label>
           <label class="inline"><input type="checkbox" id="vsDim" ${settings.vsDim !== false ? 'checked' : ''}> Làm mờ node khác</label>
-          <span class="kbd" style="margin-left:auto">Enter: node sau · Shift+Enter: node trước · Esc: tắt</span>
+          <span class="kbd" style="margin-left:auto">Enter / Shift+Enter: sau / trước · Esc: tắt</span>
         </div>
-        <div id="vsMain"></div>
-        <div class="row" style="margin-top:12px"><button class="b" id="back">Danh sách</button></div>`;
+        <div id="vsNav"></div>`);
       const input = $('#sq');
       input.oninput = () => { vs.text = input.value; clearTimeout(vsTimer); vsTimer = setTimeout(() => vsSearch(input.value), 180); };
       input.onkeydown = (e) => {
+        if (e.altKey && (e.code === 'KeyC' || e.key === 'c' || e.key === 'C')) { e.preventDefault(); vsSetContains(!settings.vsContains); return; }
         if (e.key !== 'Enter') return;
         e.preventDefault();
         clearTimeout(vsTimer);
         const cur = vs.result;
         if (!cur || cur.q !== input.value.trim()) { vsSearch(input.value); return; }
-        if (cur.hits.length) vsSend('go', { k: cur.cur + (e.shiftKey ? -1 : 1), avoid: panelRect() });
+        if (cur.hits.length) { vsRemember(cur.q, cur.contains); vsSend('go', { k: cur.cur + (e.shiftKey ? -1 : 1), avoid: panelRect() }); }
       };
       $('#vsClear').onclick = () => vsOff();
-      $('#vsContains').onchange = async (e) => { settings.vsContains = e.target.checked; $('#sq').placeholder = vsPlaceholder(); await store.set(K_SETTINGS, settings); if (vs.text.trim()) vsSearch(vs.text); };
+      $('#vsContains').onchange = (e) => vsSetContains(e.target.checked);
       $('#vsDim').onchange = async (e) => { settings.vsDim = e.target.checked; await store.set(K_SETTINGS, settings); if (vs.text.trim()) vsSearch(vs.text); };
-      $('#back').onclick = () => { view = { name: 'list' }; render(); };
     } else if ($('#sq').value !== q && shadow.activeElement !== $('#sq')) {
       $('#sq').value = q; // đổi từ bên ngoài (bấm gợi ý, mở từ kết quả test)
     }
-    const mainEl = $('#vsMain');
-    mainEl.innerHTML = `${vs.error ? `<div class="err">${esc(vs.error)}</div>` : ''}${main}`;
+    $('#vsNav').innerHTML = nav;
+    $('#vsNav').hidden = !nav;
+    body.innerHTML = `${vs.error ? `<div class="err">${esc(vs.error)}</div>` : ''}${main}`;
     const rt = $('#vsRetry'); if (rt) rt.onclick = () => { vs.available = null; render(); vsSend('status'); };
     const pv = $('#vsPrev'); if (pv) pv.onclick = () => vsSend('go', { k: r.cur - 1, avoid: panelRect() });
     const nx = $('#vsNext'); if (nx) nx.onclick = () => vsSend('go', { k: r.cur + 1, avoid: panelRect() });
-    mainEl.querySelectorAll('[data-vsgo]').forEach((el) => el.onclick = () => vsSend('go', { k: +el.dataset.vsgo, avoid: panelRect() }));
-    mainEl.querySelectorAll('[data-vsq]').forEach((el) => el.onclick = () => { vs.text = el.dataset.vsq; $('#sq').value = vs.text; vsSearch(vs.text); });
+    body.querySelectorAll('[data-vsgo]').forEach((el) => el.onclick = () => { vsRemember(r.q, r.contains); vsSend('go', { k: +el.dataset.vsgo, avoid: panelRect() }); });
+    body.querySelectorAll('[data-vsq]').forEach((el) => el.onclick = () => { vs.text = el.dataset.vsq; $('#sq').value = vs.text; vsSearch(vs.text); });
+    body.querySelectorAll('[data-vsrecent]').forEach((el) => el.onclick = () => {
+      const x = (settings.vsRecent || [])[+el.dataset.vsrecent];
+      if (!x) return;
+      vs.text = x.q; $('#sq').value = x.q;
+      if (!!settings.vsContains !== !!x.contains) vsSetContains(x.contains); else vsSearch(x.q);
+      $('#sq').focus();
+    });
   }
 
   // ---------- So sánh kịch bản ----------
@@ -1506,6 +1683,7 @@
     };
     const r = cmp.result;
     let res = '';
+    let bar = ''; // thanh Trước / Sau / Copy báo cáo ở thanh trên
     if (cmp.confirmName === 'ask') {
       res = `<div class="dsum">Hai bản có tên khác nhau: Nguồn là "${esc(cmp.src.name)}", Đích là "${esc(cmp.dst.name)}". Vẫn đối chiếu?
         <div class="row" style="margin:6px 0 0"><button class="b sm p" id="cmpYes">Vẫn đối chiếu</button><button class="b sm" id="cmpNo">Huỷ</button></div></div>`;
@@ -1533,21 +1711,22 @@
         (cmp.open['e' + i] ? `<div class="dd">${e.kind === 'label' ? ld([['-', e.a], ['+', e.b]]) : `<div class="muted">${esc(edgeText(e))}</div>`}</div>` : '') + '</div>');
       const here = !!cmp.side;
       const total = cmp.ov ? cmp.ov.items.length : 0;
+      bar = `<div class="row">
+             ${!r.same && here && total ? (cmp.shown
+               ? `<button class="b sm" id="dPrev">‹ Trước</button><span class="muted">Thay đổi ${cmp.cur + 1}/${total}</span><button class="b sm" id="dNext">Sau ›</button><button class="b sm" id="dHide">Tắt tô</button>`
+               : '<button class="b sm" id="dShow">Tô lên graph</button>') : `<span class="muted">${r.same ? 'Không có thay đổi' : `${r.changed.length + r.added.length + r.removed.length + r.edges.length} thay đổi`}</span>`}
+             <button class="b sm" id="cmpCopy" style="margin-left:auto">Copy báo cáo</button>
+           </div>`;
       res = r.same
-        ? `<div class="dsum same">Đích đã giống Nguồn${settings.cmpIgnorePos !== false ? ' (bỏ qua vị trí)' : ''}.</div>
-           <div class="row"><button class="b sm" id="cmpCopy">Copy báo cáo</button></div>`
+        ? `<div class="dsum same">Đích đã giống Nguồn${settings.cmpIgnorePos !== false ? ' (bỏ qua vị trí)' : ''}.</div>`
         : `<div class="dsum">Đích cần cập nhật: ${r.changed.length} node sửa · ${r.added.length} thêm · ${r.removed.length} xoá · ${r.edges.length} thay đổi cạnh</div>
            <div class="muted" style="margin:-2px 0 6px">Dòng <b style="color:#991b1b">−</b> là nội dung đang có ở Đích, dòng <b style="color:#166534">+</b> là nội dung của Nguồn cần đưa sang Đích.${here ? ` Graph đang mở là bản <b>${cmp.side === 'dst' ? 'Đích' : 'Nguồn'}</b>; node chỉ có ở bản kia được vẽ nét đứt.` : ''}</div>
-           <div class="row">
-             ${here && total ? (cmp.shown
-               ? `<button class="b sm" id="dPrev">‹ Trước</button><span class="muted">Thay đổi ${cmp.cur + 1}/${total}</span><button class="b sm" id="dNext">Sau ›</button><button class="b sm" id="dHide">Tắt tô</button>`
-               : '<button class="b sm" id="dShow">Tô lên graph</button>') : ''}
-             <button class="b sm" id="cmpCopy" style="margin-left:auto">Copy báo cáo</button>
-           </div>
            ${!here ? `<div class="muted" style="margin-bottom:6px">Mở bản Đích (${esc(cmp.dst.host)}) hoặc bản Nguồn (${esc(cmp.src.host)}) của kịch bản này để xem thay đổi được tô trên graph.</div>` : ''}
            ${cmp.shown && cmp.located === false ? '<div class="note w">Không tìm thấy vị trí của thay đổi này trên graph.</div>' : ''}
            ${sec('Cần sửa', changed)}${sec('Cần thêm vào Đích', added)}${sec('Cần xoá khỏi Đích', removed)}${sec('Cạnh', edges)}`;
     }
+    setSub(`<div class="row"><span class="ttl">So sánh kịch bản</span><span class="sp"></span>
+        <button class="b ${cmp.src && cmp.dst ? 'p' : ''}" id="cmpRun" ${cmp.src && cmp.dst ? '' : 'disabled'} title="${cmp.src && cmp.dst ? '' : 'Chụp đủ Nguồn và Đích trước'}">Đối chiếu</button>${HELP_BTN}</div>${bar}`);
     body.innerHTML = `
       <div class="muted" style="margin-bottom:8px"><b>Nguồn</b> là bản mới, chuẩn để làm theo (vd staging). <b>Đích</b> là bản cần cập nhật (vd sandbox, UAT). Bấm <b>Chụp</b> để lưu kịch bản đang mở vào từng ô; hai ô dùng chung mọi tab và môi trường.</div>
       <div class="slots">${slotHtml('src', 'NGUỒN')}<button class="b sm swap" id="cmpSwap" title="Đổi chỗ Nguồn và Đích" ${cmp.src || cmp.dst ? '' : 'disabled'}>⇄</button>${slotHtml('dst', 'ĐÍCH')}</div>
@@ -1556,9 +1735,7 @@
         <label class="inline"><input type="checkbox" id="cmpWs" ${settings.cmpIgnoreWs !== false ? 'checked' : ''}> Bỏ qua khoảng trắng thừa</label>
       </div>
       ${cmp.error ? `<div class="err">${esc(cmp.error)}</div>` : ''}
-      <div class="row" style="justify-content:center"><button class="b ${cmp.src && cmp.dst ? 'p' : ''}" id="cmpRun" ${cmp.src && cmp.dst ? '' : 'disabled'} title="${cmp.src && cmp.dst ? '' : 'Chụp đủ Nguồn và Đích trước'}">Đối chiếu</button></div>
-      ${res}
-      <div class="row" style="margin-top:12px"><button class="b" id="back">Danh sách</button></div>`;
+      ${res}`;
 
     body.querySelectorAll('[data-snap]').forEach((b) => b.onclick = () => cmpSnap(b.dataset.snap));
     body.querySelectorAll('[data-clear]').forEach((b) => b.onclick = async () => { await cmpSync(); cmp[b.dataset.clear] = null; cmpReset(); await saveCompare(); render(); });
@@ -1582,7 +1759,6 @@
       if (el.dataset.dgo !== undefined && cmp.shown) vsSend('diffGo', { k: +el.dataset.dgo, avoid: panelRect() });
       render();
     });
-    $('#back').onclick = () => { view = { name: 'list' }; render(); };
   }
 
   function setFab(state) {
@@ -1648,9 +1824,10 @@
     if ($('#panel').hidden) return;
     if (e.key === 'Escape') {
       if (shadow.querySelector('.modal')) { shadow.querySelector('.modal').remove(); return; }
-      if (recording || view.name === 'list') return;
-      if (view.name === 'edit' && leaveEdit) await leaveEdit();
-      view = { name: 'list' }; render(); updateChips();
+      const pop = shadow.querySelector('.menu .pop:not([hidden])');
+      if (pop) { pop.hidden = true; return; }
+      if ((recording && tabOf(view) === 'tc') || view.name === 'list') return;
+      await goList(); updateChips();
     } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && view.name === 'edit' && runEdit && !running) {
       e.preventDefault(); runEdit();
     }
@@ -1693,6 +1870,7 @@
     const saved = await store.get(K_COMPARE, {});
     cmp.src = (saved && saved.src) || null; cmp.dst = (saved && saved.dst) || null;
     applyPos(settings.panel || DEFAULT_POS());
+    restoreView();
     render();
   })();
 })();

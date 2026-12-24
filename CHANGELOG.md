@@ -1,5 +1,18 @@
 # Lịch sử phiên bản
 
+## 0.13.0 – 24/12/2026
+- **Tab công cụ**: ba tab **Test case** | **Tìm** | **So sánh** ngay dưới tiêu đề, chuyển qua lại bằng một cú bấm. Tab Test case nhớ màn đang dở (đang sửa case nào, đang ở Cấu hình…). Chấm tím trên tab cho biết công cụ đó đang tô lên graph.
+- **Thanh trên cố định** ở mọi màn, không cần cuộn xuống cuối nữa:
+  - Nút **‹ Danh sách** và tên màn ở đầu (thay cho nút Danh sách ở cuối trang).
+  - Danh sách: **+ Case mới**, **Record**, **Chạy tất cả** và ô lọc case luôn hiện khi cuộn.
+  - Sửa case: nút **Run**, trạng thái "Đã lưu". Kết quả chạy: tổng PASS / FAIL, **Dừng** / **Chạy lại**.
+  - Tìm: ô tìm, tổng kết và **‹ Trước / Sau ›**. So sánh: **Đối chiếu**, **‹ Trước / Sau ›**, **Copy báo cáo** (gộp còn một nút).
+- **Thanh dưới cố định**: **+ Thêm bước** ở màn Sửa case, **+ Thêm biến** / **Lưu** ở màn Cấu hình.
+- **Menu ⋯** gom Cấu hình, Export, Import, Chú thích: hàng nút ở danh sách gọn hơn.
+- **Mở lại về đúng chỗ**: mở lại panel (kể cả sau F5) về đúng tab và màn đang dùng dở.
+- **Tìm**: **Alt+C** trong ô tìm để bật / tắt Chứa chuỗi; ô tìm trống hiện 5 lần **tìm gần đây** để bấm lại nhanh.
+- **Chú thích theo màn**: nút **?** trên thanh trên hiện hướng dẫn của đúng màn đang mở; màn Chú thích đầy đủ chia theo từng công cụ.
+
 ## 0.12.0 – 24/12/2026
 - **Tìm: chế độ Chứa chuỗi tốt hơn**
   - Không phân biệt hoa thường: gõ `success` ra cả `Success`, `SUCCESS`.
