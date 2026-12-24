@@ -1256,6 +1256,7 @@
     lint: ['Soát lỗi', [
       'Đọc kịch bản đang mở và liệt kê chỗ có thể sai: <b>Lỗi</b> (đỏ) là chắc chắn sai, <b>Cảnh báo</b> (cam) nên xem lại, <b>Gợi ý</b> (xanh) có thể vẫn đúng ý đồ.',
       'Luật: node cụt (không phải End mà không có cạnh ra) · không đi tới được từ Begin · thiếu nhánh <code>default</code> · hai cạnh cùng nhãn · nhãn chồng nhau (vd <code>"1"</code> và <code>"[1-3]"</code>) · regex sai · End vẫn có cạnh ra · cạnh trỏ tới node không tồn tại · <code>default_next_state</code> lệch với cạnh default · màn hình quá giới hạn ký tự · menu ghi lựa chọn mà node nhập không có nhánh riêng.',
+      'Quy ước cho node gọi API: <code>@HTTP_MENU</code> phải có nhánh <code>BACK</code> (bấm # ở trang 0) và <code>"ERROR"</code> (danh sách rỗng); <code>@MENU</code> phải có nhánh <code>"NOK"</code> (chọn ngoài khoảng / không load được danh sách); <code>@HTTP</code> phải có nhánh <code>"TIMEOUT"</code>.',
       'Nhãn có dấu nháy được hiểu là regex khớp nguyên giá trị (<code>"[0#]"</code>, <code>"\\d{4}"</code>); nhãn không nháy là <code>default</code>, <code>BACK</code>, <code>true</code>, <code>false</code>. Node Begin có nội dung (vd <code>overdraft_bundle_sw</code>) là điểm nhảy sang luồng khác nên không cần cạnh ra.',
       'Các vị trí có vấn đề được tô lên graph; bấm một dòng hoặc <b>Trước / Sau</b> để nhảy tới. Đang tô mà sửa graph thì danh sách tự cập nhật. Chỉ đọc, không sửa kịch bản.',
       '<b>Copy báo cáo</b> để dán vào Jira / review.',

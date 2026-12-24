@@ -271,6 +271,25 @@
           `Các nhánh hiện có: ${list(labels.map((x) => x.p.raw || '(trống)'))}.`);
       }
 
+      // Quy ước của nhóm cho node gọi API: mỗi kết quả đặc biệt phải có nhánh riêng, không để rơi vào default
+      const cmd = (name) => new RegExp('(^|\\^)\\s*@' + name + '(?![A-Za-z0-9_])').test(c);
+      // Nhánh xử lý được giá trị w: nhãn không nháy trùng tên (không phân biệt hoa thường) hoặc regex khớp w
+      const handles = (w) => labels.some(({ p }) => (p.quoted ? !!p.re && p.re.test(w) : p.raw.toUpperCase() === w));
+      const viaDefault = hasDefault ? ' Hiện giá trị này sẽ đi theo nhánh default.' : '';
+      const need = (rule, word, title, why) => {
+        if (!handles(word)) add('warn', rule, atNode(n), title, why + viaDefault);
+      };
+      if (cmd('HTTP_MENU')) {
+        need('menuback', 'BACK', 'HTTP_MENU thiếu nhánh BACK', 'Khách bấm # ở trang đầu (trang 0) thì HTTP_MENU trả về BACK: cần một nhánh BACK để quay lại.');
+        need('menuerror', 'ERROR', 'HTTP_MENU thiếu nhánh "ERROR"', 'Danh sách trả về rỗng thì HTTP_MENU trả về ERROR: cần một nhánh "ERROR" để xử lý.');
+      }
+      if (cmd('MENU')) {
+        need('menunok', 'NOK', '@MENU thiếu nhánh "NOK"', 'Khách chọn ngoài khoảng (hoặc không load được danh sách) thì @MENU trả về NOK: cần một nhánh "NOK" để xử lý.');
+      }
+      if (cmd('HTTP')) {
+        need('timeout', 'TIMEOUT', 'API thiếu nhánh "TIMEOUT"', 'Gọi API quá thời gian thì cần một nhánh "TIMEOUT" để báo cho khách.');
+      }
+
       // Nhãn chồng nhau: một giá trị khớp hai nhãn khác nhau
       if (quoted.length > 1) {
         const samples = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '#', '*', '00', ...quoted.filter((x) => isLiteral(x.p.pattern)).map((x) => x.p.pattern)];
