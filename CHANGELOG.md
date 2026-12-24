@@ -1,5 +1,13 @@
 # Lịch sử phiên bản
 
+## 0.16.0 – 24/12/2026
+- **Soát lỗi: thêm quy ước cho node gọi API** (mức Cảnh báo). Mỗi kết quả đặc biệt phải có nhánh riêng, không để rơi vào default:
+  - `@HTTP_MENU` thiếu nhánh `BACK`: khách bấm `#` ở trang đầu (trang 0) thì HTTP_MENU trả về BACK.
+  - `@HTTP_MENU` thiếu nhánh `"ERROR"`: danh sách trả về rỗng.
+  - `@MENU` thiếu nhánh `"NOK"`: khách chọn ngoài khoảng, hoặc không load được danh sách.
+  - `@HTTP` (gọi API) thiếu nhánh `"TIMEOUT"`.
+- Nhánh được tính là có nếu nhãn không nháy trùng tên (không phân biệt hoa thường, vd `BACK`) hoặc nhãn regex khớp (vd `"NOK|ERROR"`). Nhận ra cả lệnh nằm sau `^`, vd `@CLEAR:#X ^ @HTTP:API`.
+
 ## 0.15.0 – 24/12/2026
 - **Soát lỗi kịch bản** (tab mới **Soát lỗi**): đọc kịch bản đang mở và liệt kê chỗ có thể sai, chia ba mức **Lỗi** / **Cảnh báo** / **Gợi ý**:
   - Node cụt: không phải node kết thúc mà không có cạnh đi tiếp.
