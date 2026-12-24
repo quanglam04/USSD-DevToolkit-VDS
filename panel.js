@@ -612,7 +612,7 @@
 
   // ---------- Tab công cụ, thanh trên / thanh dưới ----------
   // Mỗi màn thuộc một tab. Tab Test case nhớ màn con gần nhất (đang sửa case nào, đang ở Cấu hình…)
-  const TAB_OF = { list: 'tc', edit: 'tc', result: 'tc', vars: 'tc', help: 'tc', search: 'search', compare: 'compare' };
+  const TAB_OF = { list: 'tc', edit: 'tc', result: 'tc', vars: 'tc', help: 'tc', sample: 'tc', search: 'search', compare: 'compare' };
   const tabOf = (v) => TAB_OF[v.name] || 'tc';
   let tcLast = { name: 'list' };
   const helpOpen = {};
@@ -652,7 +652,7 @@
   // Nhớ tab và màn đang mở để mở lại panel (kể cả sau F5) về đúng chỗ
   let lastViewSaved = '';
   function rememberView() {
-    const tcv = ['list', 'edit', 'vars', 'help'].includes(tcLast.name) ? { name: tcLast.name, id: tcLast.id } : { name: 'list' };
+    const tcv = ['list', 'edit', 'vars', 'help', 'sample'].includes(tcLast.name) ? { name: tcLast.name, id: tcLast.id } : { name: 'list' };
     const lv = { tab: tabOf(view), tc: tcv };
     const js = JSON.stringify(lv);
     if (js === lastViewSaved) return;
@@ -744,7 +744,7 @@
 
   function renderView(body) {
     if (recording && tabOf(view) === 'tc') return renderRecording(body);
-    ({ list: renderList, edit: renderEdit, result: renderResult, vars: renderVars, help: renderHelp, search: renderSearch, compare: renderCompare }[view.name] || renderList)(body);
+    ({ list: renderList, edit: renderEdit, result: renderResult, vars: renderVars, help: renderHelp, sample: renderSample, search: renderSearch, compare: renderCompare }[view.name] || renderList)(body);
   }
 
   function renderRecording(body) {
@@ -866,6 +866,7 @@
             <button id="vars">Cấu hình biến (${esc(HOST)})</button>
             <button id="exp">Export tất cả case</button>
             <button id="imp">Import từ file…</button>
+            <button id="sample">Mẫu test case (cho AI)</button>
             <button id="help">Chú thích đầy đủ</button>
           </div></div>
         ${HELP_BTN}
@@ -965,6 +966,7 @@
     morePop.addEventListener('click', () => { morePop.hidden = true; }); // chọn một mục thì đóng menu
     $('#vars').onclick = () => { view = { name: 'vars' }; render(); };
     $('#help').onclick = () => { view = { name: 'help' }; render(); };
+    $('#sample').onclick = () => { view = { name: 'sample' }; render(); };
     $('#exp').onclick = () => {
       downloadJson(cases.map((c) => ({ ...c, group: normGroup(c.group) })), `ussd-testcases-${new Date().toISOString().slice(0, 10)}.json`);
     };
@@ -1207,7 +1209,7 @@
       '<b>Thư mục</b>: ô Nhóm dùng dấu <code>-</code> để phân cấp, vd <code>Blackswan - FAQ</code> là thư mục FAQ nằm trong Blackswan. Mỗi thư mục có Run, Đổi tên, Export, Xoá (áp dụng cho cả thư mục con).',
       'Bấm vào một case để xem và sửa. Bấm <b>Run</b> để chạy, <b>Chạy tất cả</b> để chạy các case đang hiển thị.',
       'Mã Jira bấm được để mở ticket. Nhãn PASS/FAIL là kết quả lần chạy gần nhất, bấm để xem chi tiết.',
-      'Menu <b>⋯</b>: <b>Cấu hình</b> biến theo môi trường, <b>Export / Import</b> để sao lưu và chia sẻ bộ test case.',
+      'Menu <b>⋯</b>: <b>Cấu hình</b> biến theo môi trường, <b>Export / Import</b> để sao lưu và chia sẻ bộ test case, <b>Mẫu test case</b> để copy bộ mẫu hoặc prompt cho AI thiết kế test.',
       'Kéo thanh tiêu đề để di chuyển panel, kéo góc dưới bên phải để đổi kích thước. <b>Đặt lại</b> để về mặc định. Mở lại panel (kể cả sau F5) sẽ về đúng tab và màn đang dùng dở.',
     ]],
     edit: ['Sửa case', [
@@ -1226,6 +1228,12 @@
       'Mỗi môi trường một bảng biến dùng chung cho mọi case. <b>MSISDN</b> tự điền vào Emulator trước mỗi case; <b>PIN</b> và biến khác dùng trong bước bằng <code>#PIN</code>, <code>#TÊN</code>.',
       'Biến <b>Ẩn</b> (vd PIN) hiện dạng ***; khi Record, PIN gõ tay tự đổi thành <code>#PIN</code>.',
       'Bấm <b>Lưu</b> ở thanh dưới để áp dụng.',
+    ]],
+    sample: ['Mẫu test case', [
+      '<b>Copy prompt cho AI</b>: gồm định dạng bắt buộc, các nhóm tình huống phải phủ và bộ mẫu. Dán vào ChatGPT / Claude, thay <code>[MÔ TẢ LUỒNG Ở ĐÂY]</code> bằng mô tả kịch bản (mã USSD, màn hình, quy tắc nghiệp vụ).',
+      'AI trả về mảng JSON: lưu thành file <code>.json</code> rồi <b>⋯ → Import</b>. Kiểm tra lại nội dung màn hình trước khi chạy.',
+      '<b>Copy JSON mẫu</b> / <b>Tải file .json</b> để sửa tay; <b>Import mẫu</b> thêm bộ mẫu vào thư mục <b>Mẫu</b> để xem từng kiểu so hoạt động thế nào.',
+      'Bộ mẫu nằm trong file <code>sample.js</code> của extension: sửa ở đó nếu muốn đổi mẫu cho cả nhóm.',
     ]],
     search: ['Tìm', [
       'Gõ tên biến: các node trong kịch bản đang mở có dùng biến đó được chiếu sáng, phần còn lại làm mờ. Nhãn <b>Gán</b> (<code>#VAR:</code>, <code>ctx.put</code>), <b>Dùng</b> (<code>#VAR</code>), <b>Rẽ</b> (<code>?VAR</code>).',
@@ -1246,6 +1254,63 @@
     body.innerHTML = `<div class="help">${Object.keys(HELP).map((k) => `<div class="hsec">${HELP[k][0]}</div><div class="helpbox">${helpList(k)}</div>`).join('')}</div>`;
   }
 
+
+  // ---------- Mẫu test case (cho mọi người copy, và cho AI thiết kế test) ----------
+  // Dữ liệu mẫu và prompt nằm ở sample.js để dễ sửa
+  const SAMPLE = window.__ussdDTSample || { cases: [], prompt: '' };
+  const sampleJson = () => JSON.stringify(SAMPLE.cases, null, 2);
+  const samplePrompt = () => SAMPLE.prompt + sampleJson();
+  function renderSample(body) {
+    const n = SAMPLE.cases.length;
+    setSub(`<div class="row">${BACK_BTN}<span class="ttl">Mẫu test case</span><span class="sp"></span>${HELP_BTN}</div>
+      <div class="row">
+        <button class="b p" id="smpPrompt" title="Prompt hướng dẫn định dạng + các nhóm tình huống cần phủ + bộ mẫu. Dán vào ChatGPT / Claude rồi điền mô tả luồng.">Copy prompt cho AI</button>
+        <button class="b" id="smpCopy">Copy JSON mẫu</button>
+        <button class="b" id="smpDl">Tải file .json</button>
+        <button class="b" id="smpImp" title="Thêm ${n} case mẫu vào danh sách (thư mục Mẫu)">Import mẫu vào danh sách</button>
+      </div>`);
+    const groups = [...new Set(SAMPLE.cases.map((c) => c.group))];
+    body.innerHTML = n ? `
+      <div class="muted" style="margin-bottom:8px">Bộ ${n} case mẫu dùng đủ mọi tính năng của định dạng test case. Nội dung màn hình chỉ là minh hoạ.</div>
+      <ul class="help" style="padding-left:18px;margin:0 0 10px;line-height:1.6">
+        <li><b>Copy prompt cho AI</b>: dán vào ChatGPT / Claude, thay dòng <code>[MÔ TẢ LUỒNG Ở ĐÂY]</code> bằng mô tả kịch bản. AI trả về mảng JSON, lưu thành file rồi <b>⋯ → Import</b>.</li>
+        <li><b>Copy JSON mẫu</b> / <b>Tải file .json</b>: lấy bộ mẫu để sửa tay theo kịch bản thật.</li>
+        <li>Mẫu dùng biến <code>#PIN</code>, <code>#RECEIVER</code>: khai báo ở <b>⋯ → Cấu hình</b> trước khi chạy.</li>
+      </ul>
+      <div class="vsec">Mẫu phủ những gì</div>
+      <table class="v" style="font-size:12px;margin-bottom:6px">
+        <tr><td style="width:120px;vertical-align:top"><b>Kiểu so</b></td><td><code>equals</code> khớp chính xác · <code>contains</code> chứa · <code>not_contains</code> không chứa · <code>regex</code> · <code>any</code> không kiểm</td></tr>
+        <tr><td style="vertical-align:top"><b>Placeholder</b></td><td><code>{số}</code> <code>{chữ}</code> <code>{bất kỳ}</code>, cả trong regex</td></tr>
+        <tr><td style="vertical-align:top"><b>Biến</b></td><td><code>#PIN</code>, <code>#RECEIVER</code> trong ô phím gửi</td></tr>
+        <tr><td style="vertical-align:top"><b>Thư mục</b></td><td>${groups.map((g) => `<code>${esc(g)}</code>`).join(' ')} (dấu <code> - </code> tạo thư mục con)</td></tr>
+        <tr><td style="vertical-align:top"><b>Tình huống</b></td><td>Happy path · điều hướng (ngoài menu, quay lại) · dữ liệu sai · giá trị biên · sai PIN · số dư không đủ · hiển thị số liệu thay đổi</td></tr>
+      </table>
+      <div class="vsec">JSON mẫu <span class="muted" style="font-weight:400">(bấm vào ô để chọn hết)</span></div>
+      <textarea class="f" id="smpText" readonly spellcheck="false" style="height:320px;font-size:11px">${esc(sampleJson())}</textarea>`
+      : '<div class="err">Không đọc được bộ mẫu (thiếu file sample.js). Giải nén đủ cả thư mục extension rồi reload.</div>';
+    const ta = $('#smpText'); if (ta) ta.onfocus = () => ta.select();
+    const copyBtn = (id, getText, label) => {
+      const b = $(id);
+      b.onclick = async () => {
+        const txt = getText();
+        if (await copyText(txt)) { b.textContent = 'Đã copy'; toast(label); setTimeout(() => { if (b.isConnected) b.textContent = b.dataset.label; }, 1500); }
+        else showText('Không copy tự động được. Bấm Ctrl+C để copy:', txt);
+      };
+      b.dataset.label = b.textContent;
+      b.disabled = !n;
+    };
+    copyBtn('#smpPrompt', samplePrompt, 'Đã copy prompt. Dán vào AI rồi điền mô tả luồng ở dòng [MÔ TẢ LUỒNG Ở ĐÂY].');
+    copyBtn('#smpCopy', sampleJson, 'Đã copy JSON mẫu.');
+    $('#smpDl').disabled = !n;
+    $('#smpDl').onclick = () => downloadJson(SAMPLE.cases, 'ussd-testcase-mau.json');
+    $('#smpImp').disabled = !n;
+    $('#smpImp').onclick = async (e) => {
+      const b = e.currentTarget;
+      if (b.dataset.confirm !== '1') { b.dataset.confirm = '1'; b.textContent = `Bấm lần nữa để thêm ${n} case`; return; }
+      for (const c of SAMPLE.cases) cases.push({ ...JSON.parse(JSON.stringify(c)), group: normGroup(c.group), id: uid() });
+      await saveCases(); view = { name: 'list' }; render(); toast(`Đã thêm ${n} case mẫu vào thư mục Mẫu.`);
+    };
+  }
 
   // ---------- Tìm biến trong kịch bản (phần đọc graph nằm ở graph.js, chạy trong trang) ----------
   const vs = {
