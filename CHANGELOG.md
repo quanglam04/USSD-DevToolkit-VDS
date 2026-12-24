@@ -1,5 +1,17 @@
 # Lịch sử phiên bản
 
+## 0.15.0 – 24/12/2026
+- **Soát lỗi kịch bản** (tab mới **Soát lỗi**): đọc kịch bản đang mở và liệt kê chỗ có thể sai, chia ba mức **Lỗi** / **Cảnh báo** / **Gợi ý**:
+  - Node cụt: không phải node kết thúc mà không có cạnh đi tiếp.
+  - Node không đi tới được từ node Begin nào (node thừa, đứt cạnh vào).
+  - Thiếu nhánh `default`: khách nhập ngoài các lựa chọn, hoặc mã trả về / giá trị không khớp nhãn nào thì không có đường đi.
+  - Hai cạnh cùng nhãn; nhãn chồng nhau (vd `"1"` và `"[1-3]"`); nhãn regex sai; nhãn không có dấu nháy lạ.
+  - Node kết thúc vẫn có cạnh ra; cạnh trỏ tới node không tồn tại; `default_next_state` lệch với cạnh default.
+  - Màn hình dài quá giới hạn ký tự (ngay cả khi chưa tính giá trị biến).
+  - Menu ghi lựa chọn mà node nhập phía sau không có nhánh riêng, hoặc có nhánh không có trên menu.
+- Các vị trí có vấn đề được tô lên graph theo màu mức độ; bấm một dòng hoặc **Trước / Sau** để nhảy tới. Đang tô mà sửa graph thì danh sách tự cập nhật. **Copy báo cáo** để dán vào Jira / review.
+- Node Begin có nội dung (vd `overdraft_bundle_sw`) được hiểu là điểm nhảy sang luồng khác nên không bị báo thiếu cạnh ra.
+
 ## 0.14.0 – 24/12/2026
 - **Mẫu test case (cho AI)** trong menu **⋯**: bộ 9 case mẫu dùng đủ mọi tính năng của định dạng test case, để mọi người copy và để AI thiết kế test.
   - **Copy prompt cho AI**: hướng dẫn định dạng bắt buộc (các trường, 5 kiểu so, placeholder, biến, thư mục), các nhóm tình huống phải phủ (happy path, điều hướng, dữ liệu sai, giá trị biên, quy tắc nghiệp vụ, hiển thị) kèm bộ mẫu. Dán vào ChatGPT / Claude, điền mô tả luồng, AI trả về JSON để Import.

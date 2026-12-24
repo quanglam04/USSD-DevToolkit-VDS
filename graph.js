@@ -1,15 +1,17 @@
 // USSD DevToolkit – đọc graph kịch bản: tìm biến, chụp kịch bản để so sánh (chạy trong chính trang CMS, world MAIN).
 // CHỈ ĐỌC graph GoJS: không sửa model, không chọn node. Highlight là một lớp phủ riêng đặt trên canvas.
 // Giao tiếp với panel qua window.postMessage:
-//   panel → trang: { __ussdDT: 'cmd', op: 'search' | 'go' | 'off' | 'status' | 'snapshot' | 'diffShow' | 'diffGo' | 'diffOff', ... }
-//   trang → panel: { __ussdDT: 'res', type: 'result' | 'status' | 'off' | 'snapshot' | 'diffShown' | 'diffOff', ... }
+//   panel → trang: { __ussdDT: 'cmd', op: 'search' | 'go' | 'off' | 'status' | 'snapshot' | 'diffShow' | 'diffGo' | 'diffOff' | 'lint' | 'lintGo' | 'lintOff', ... }
+//   trang → panel: { __ussdDT: 'res', type: 'result' | 'status' | 'off' | 'snapshot' | 'diffShown' | 'diffOff' | 'lint' | 'lintOff', ... }
 (() => {
   if (window.__ussdDTGraph) return;
   window.__ussdDTGraph = true;
 
   const S = { d: null, href: '', q: '', contains: false, dim: true, hits: [], cur: 0, box: null, raf: 0 };
-  // Chế độ so sánh: D.items = danh sách thay đổi để tô và nhảy tới
-  const D = { on: false, items: [], cur: 0, dim: true };
+  // Lớp tô theo danh sách vị trí, dùng chung cho So sánh (owner 'cmp') và Soát lỗi (owner 'lint')
+  const D = { on: false, items: [], cur: 0, dim: true, owner: 'cmp' };
+  // Soát lỗi: kết quả gần nhất và tuỳ chọn để soát lại khi graph thay đổi
+  const LT = { res: null, name: '', opt: { info: true, maxChars: 182 } };
   const post = (msg) => window.postMessage({ __ussdDT: 'res', ...msg }, '*');
   const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const escXml = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -146,6 +148,226 @@
     return out.slice(0, 10);
   }
 
+  // ---------- Soát lỗi kịch bản ----------
+  // type của node theo Palette của CMS
+  const TYPE_NAME = { 0: 'Begin', 1: 'End without VAS', 2: 'Not end without VAS', 3: 'End with VAS', 4: 'Not end with VAS', 5: 'Wait VAS response' };
+  const LEVEL_COLOR = { error: '#dc2626', warn: '#d97706', info: '#2563eb' };
+  const LEVEL_LABEL = { error: 'Lỗi', warn: 'Cảnh báo', info: 'Gợi ý' };
+  const LEVEL_RANK = { error: 0, warn: 1, info: 2 };
+  const KEYWORDS = ['default', 'BACK', 'true', 'false'];
+  const cmpKey = (a, b) => (Number(a) - Number(b)) || String(a).localeCompare(String(b));
+
+  // Nhãn có dấu nháy là regex khớp nguyên giá trị, viết như chuỗi Java/JSON ("\\d{4}" nghĩa là \d{4});
+  // nhãn không nháy là từ khoá default / BACK / true / false
+  function parseLabel(t) {
+    const s = String(t == null ? '' : t).trim();
+    if (s.length >= 2 && s[0] === '"' && s[s.length - 1] === '"') {
+      let p;
+      try { p = JSON.parse(s); } catch (e) { p = s.slice(1, -1); }
+      let re = null, err = '';
+      try { re = new RegExp('^(?:' + p + ')$'); } catch (e) { err = String(e.message || e); }
+      return { raw: s, quoted: true, pattern: String(p), re, err };
+    }
+    return { raw: s, quoted: false };
+  }
+  const isLiteral = (p) => !/[\\^$.*+?()[\]{}|]/.test(p);
+
+  // Lựa chọn của menu: các dòng "1. …", "0) …", "#. …" (cần ít nhất 2 dòng mới coi là menu)
+  function menuOptions(text) {
+    const opts = [];
+    for (const line of String(text).split('\n')) {
+      const m = /^\s*(\d{1,2}|[#*])\s*[.)]\s*(?!\d)\S/.exec(line);
+      if (m && !opts.includes(m[1])) opts.push(m[1]);
+    }
+    return opts.length >= 2 ? opts : [];
+  }
+
+  // Phần chữ cố định của một màn "#TÊN:nội dung" (bỏ các biến, vì giá trị biến chỉ biết khi chạy)
+  function staticText(c) {
+    const m = /^\s*#[A-Za-z_][A-Za-z0-9_]*\$?:([\s\S]*)$/.exec(c);
+    return m ? m[1].replace(/#[A-Za-z_][A-Za-z0-9_]*\$?/g, '').trim() : '';
+  }
+
+  function lint(d, opt) {
+    const isNote = (o) => /^(Comment|LinkLabel)$/.test(String(o.category || ''));
+    const N = d.model.nodeDataArray.filter((n) => !isNote(n));
+    const Ls = (d.model.linkDataArray || []).filter((l) => !isNote(l));
+    const by = new Map(N.map((n) => [String(n.key), n]));
+    const outs = new Map(), ins = new Map();
+    const push = (m, k, l) => { k = String(k); if (!m.has(k)) m.set(k, []); m.get(k).push(l); };
+    Ls.forEach((l) => { push(outs, l.from, l); push(ins, l.to, l); });
+    const text = (n) => String(n.content == null ? '' : n.content);
+    const isBegin = (n) => Number(n.type) === 0;
+    const isEnd = (n) => Number(n.type) === 1 || Number(n.type) === 3;
+    const isInput = (n) => Number(n.type) === 2 || Number(n.type) === 4;
+    const tname = (n) => TYPE_NAME[n.type] || 'type ' + n.type;
+    const issues = [];
+    const add = (level, rule, at, title, detail) => issues.push({ level, rule, ...at, title, detail: detail || '' });
+    const atNode = (n) => ({ key: n.key });
+    const atEdge = (l) => ({ key: l.from, from: l.from, to: l.to, edge: true });
+    const list = (arr, k = 6) => arr.slice(0, k).join(', ') + (arr.length > k ? `, … (+${arr.length - k})` : '');
+
+    // Cạnh trỏ tới node không còn
+    Ls.forEach((l) => {
+      const f = by.has(String(l.from)), t = by.has(String(l.to));
+      if (f && t) return;
+      add('error', 'dangling', { key: f ? l.from : l.to }, `Cạnh ${l.from} → ${l.to} trỏ tới node không tồn tại`,
+        `Nhãn ${l.text || '(trống)'}. Node ${f ? l.to : l.from} không có trong kịch bản: xoá cạnh này hoặc nối lại.`);
+    });
+
+    // Không đi tới được từ Begin nào
+    const seen = new Set();
+    const queue = N.filter(isBegin).map((n) => String(n.key));
+    queue.forEach((k) => seen.add(k));
+    while (queue.length) {
+      const k = queue.shift();
+      for (const l of outs.get(k) || []) {
+        const t = String(l.to);
+        if (by.has(t) && !seen.has(t)) { seen.add(t); queue.push(t); }
+      }
+    }
+
+    for (const n of N) {
+      const k = String(n.key);
+      const c = text(n);
+      const os = (outs.get(k) || []).filter((l) => by.has(String(l.to)));
+      const labels = os.map((l) => ({ l, p: parseLabel(l.text) }));
+      const kw = (w) => labels.filter((x) => !x.p.quoted && x.p.raw === w);
+      const hasDefault = kw('default').length > 0;
+
+      if (!seen.has(k)) add('warn', 'unreach', atNode(n), 'Không đi tới được', 'Không có đường nào từ node Begin đi tới node này: node thừa, hoặc bị đứt cạnh đi vào.');
+
+      if (!os.length) {
+        if (!isEnd(n) && !(isBegin(n) && c.trim())) {
+          add('error', 'deadend', atNode(n), isBegin(n) ? 'Begin không dẫn tới node nào' : 'Node cụt: không có cạnh đi tiếp',
+            isBegin(n) ? 'Node Begin không có nội dung và không có cạnh ra.' : `Node ${tname(n)} không phải node kết thúc; tới đây phiên sẽ bị treo.`);
+        }
+      } else if (isEnd(n)) {
+        add('warn', 'endout', atNode(n), 'Node kết thúc nhưng vẫn có cạnh đi ra', `Node ${tname(n)} kết thúc phiên nên ${os.length} cạnh ra sẽ không bao giờ chạy.`);
+      }
+
+      // Nhãn trùng, regex sai, nhãn trống / lạ
+      const groups = new Map();
+      labels.forEach((x) => { if (!groups.has(x.p.raw)) groups.set(x.p.raw, []); groups.get(x.p.raw).push(x.l); });
+      for (const [raw, ls] of groups) {
+        if (ls.length > 1) add('error', 'dup', atNode(n), `${ls.length} cạnh cùng nhãn ${raw || '(trống)'}`, `Chỉ một nhánh được chạy. Các cạnh đi tới: ${ls.map((l) => 'ID ' + l.to).join(', ')}.`);
+      }
+      labels.forEach(({ l, p }) => {
+        if (p.quoted && p.err) add('error', 'regex', atEdge(l), `Nhãn ${p.raw} không phải regex hợp lệ`, p.err);
+        else if (!p.raw) add('warn', 'label', atEdge(l), 'Cạnh không có nhãn', `Cạnh ${l.from} → ${l.to} để trống nhãn.`);
+        else if (!p.quoted && !KEYWORDS.includes(p.raw)) {
+          add('info', 'label', atEdge(l), `Nhãn ${p.raw} không có dấu nháy`, `Nhãn không nháy thường chỉ là ${KEYWORDS.join(', ')}. Nếu đây là giá trị khách nhập hoặc mã trả về thì có thể cần viết "${p.raw}".`);
+        }
+      });
+
+      // Thiếu nhánh default
+      const quoted = labels.filter((x) => x.p.quoted && x.p.re);
+      const catchAll = quoted.some((x) => ['', 'abc', '1', 'x y'].every((v) => x.p.re.test(v)));
+      const bool = kw('true').length && kw('false').length;
+      if (os.length && !isBegin(n) && !isEnd(n) && !hasDefault && !bool && !catchAll) {
+        const what = isInput(n) ? 'khách nhập giá trị ngoài các nhãn'
+          : /^\s*@HTTP/.test(c) ? 'mã trả về khác các nhãn' : 'giá trị không khớp nhãn nào';
+        add('warn', 'nodefault', atNode(n), `Không có nhánh default: ${what} thì không có đường đi`,
+          `Các nhánh hiện có: ${list(labels.map((x) => x.p.raw || '(trống)'))}.`);
+      }
+
+      // Nhãn chồng nhau: một giá trị khớp hai nhãn khác nhau
+      if (quoted.length > 1) {
+        const samples = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '#', '*', '00', ...quoted.filter((x) => isLiteral(x.p.pattern)).map((x) => x.p.pattern)];
+        const pairs = new Map();
+        for (const v of [...new Set(samples)]) {
+          const hit = [...new Set(quoted.filter((x) => x.p.re.test(v)).map((x) => x.p.raw))];
+          for (let i = 0; i < hit.length; i++) for (let j = i + 1; j < hit.length; j++) {
+            const pk = hit[i] + ' ' + hit[j];
+            if (!pairs.has(pk)) pairs.set(pk, { a: hit[i], b: hit[j], v });
+          }
+        }
+        for (const { a, b, v } of pairs.values()) add('warn', 'overlap', atNode(n), `Nhãn chồng nhau: ${a} và ${b}`, `Giá trị "${v}" khớp cả hai nhãn nên chỉ một nhánh được chạy.`);
+      }
+
+      // default_next_state phải khớp với cạnh default
+      if (n.default_next_state !== undefined && n.default_next_state !== null && n.default_next_state !== '') {
+        const dns = String(n.default_next_state);
+        const defs = kw('default').map((x) => x.l);
+        if (dns !== '0' && !defs.length) add('warn', 'dns', atNode(n), `default_next_state trỏ tới ID ${dns} nhưng không có cạnh default`, 'Dữ liệu lưu của node không khớp với graph: nối lại cạnh default rồi Save.');
+        else if (dns !== '0' && !defs.some((l) => String(l.to) === dns)) add('warn', 'dns', atNode(n), `Cạnh default đi tới ID ${defs.map((l) => l.to).join(', ')} nhưng default_next_state ghi ID ${dns}`, 'Dữ liệu lưu của node không khớp với graph: nối lại cạnh default rồi Save.');
+        else if (dns === '0' && defs.length) add('warn', 'dns', atNode(n), 'Có cạnh default nhưng default_next_state = 0', 'Dữ liệu lưu của node không khớp với graph: nối lại cạnh default rồi Save.');
+      }
+
+      // Màn hình dài quá giới hạn ngay cả khi chưa tính giá trị biến
+      const st = staticText(c);
+      if (st.length > opt.maxChars) add('warn', 'long', atNode(n), `Màn hình dài ${st.length} ký tự, quá giới hạn ${opt.maxChars}`, 'Đã bỏ qua phần biến; khi chạy màn hình còn dài hơn và có thể bị cắt.');
+
+      // Menu ghi lựa chọn nhưng node nhập không có nhánh riêng (và ngược lại)
+      if (isInput(n) && os.length) {
+        const menus = [];
+        const visited = new Set([k]);
+        let front = [k];
+        for (let depth = 0; depth < 4 && front.length; depth++) {
+          const next = [];
+          for (const fk of front) for (const l of ins.get(fk) || []) {
+            const pk = String(l.from);
+            const p = by.get(pk);
+            if (!p || visited.has(pk)) continue;
+            visited.add(pk);
+            const opts = menuOptions(text(p));
+            if (opts.length) menus.push({ key: p.key, opts });
+            else if (!isInput(p) && !isBegin(p)) next.push(pk);
+          }
+          front = next;
+        }
+        const routes = quoted.map((x) => x.p);
+        for (const m of menus) {
+          const miss = m.opts.filter((o) => !routes.some((p) => p.re.test(o)));
+          const extra = routes.filter((p) => /^\d{1,2}$/.test(p.pattern) && !m.opts.includes(p.pattern)).map((p) => p.raw);
+          if (!miss.length && !extra.length) continue;
+          const parts = [];
+          if (miss.length) parts.push(`lựa chọn ${miss.join(', ')} không có nhánh riêng${hasDefault ? ' (sẽ đi theo default)' : ''}`);
+          if (extra.length) parts.push(`nhánh ${extra.join(', ')} không có trên menu`);
+          add('info', 'menu', atNode(n), `Menu ở ID ${m.key} và các nhánh không khớp`, `Menu có ${m.opts.join(', ')}: ${parts.join('; ')}.`);
+        }
+      }
+    }
+
+    issues.sort((a, b) => LEVEL_RANK[a.level] - LEVEL_RANK[b.level] || cmpKey(a.key, b.key) || a.rule.localeCompare(b.rule));
+    // Mỗi vị trí (node / cạnh) một mục để tô và nhảy tới; màu theo mức nặng nhất
+    const items = [];
+    const idx = new Map();
+    issues.forEach((it) => {
+      it.item = -1;
+      if (it.level === 'info' && !opt.info) return;
+      const loc = it.edge ? `e${it.from}>${it.to}` : 'n' + it.key;
+      if (!idx.has(loc)) {
+        idx.set(loc, items.length);
+        items.push(it.edge ? { kind: 'edge', from: it.from, to: it.to, level: it.level, n: 0 } : { kind: 'lint', key: it.key, level: it.level, n: 0 });
+      }
+      const item = items[idx.get(loc)];
+      item.n++;
+      it.item = idx.get(loc);
+    });
+    items.forEach((x) => { x.color = LEVEL_COLOR[x.level]; x.label = LEVEL_LABEL[x.level] + (x.n > 1 ? ' · ' + x.n : ''); });
+    const counts = { error: 0, warn: 0, info: 0 };
+    issues.forEach((x) => counts[x.level]++);
+    return { issues, items, counts, nodes: N.length, links: Ls.length };
+  }
+
+  function lintPost(extra) {
+    const r = LT.res || { issues: [], counts: { error: 0, warn: 0, info: 0 }, nodes: 0, links: 0 };
+    const shown = D.on && D.owner === 'lint';
+    post({ type: 'lint', available: true, name: LT.name, issues: r.issues, counts: r.counts, nodes: r.nodes, links: r.links,
+      shown, items: shown ? D.items.length : 0, cur: shown ? D.cur : -1, ...extra });
+  }
+
+  // Graph vừa được sửa trong lúc đang tô kết quả soát: soát lại để danh sách luôn đúng
+  function relint() {
+    if (!S.d) return;
+    LT.res = lint(S.d, LT.opt);
+    D.items = LT.res.items;
+    if (D.cur >= D.items.length) D.cur = 0;
+    schedule();
+    lintPost();
+  }
+
   // ---------- Lớp phủ ----------
   function ensureBox() {
     const d = S.d;
@@ -268,7 +490,7 @@
     let holes = '', marks = '', labels = '';
     D.items.forEach((it, k) => {
       const cur = k === D.cur;
-      const color = DIFF_COLOR[it.kind];
+      const color = it.color || DIFF_COLOR[it.kind];
       if (it.kind === 'edge') {
         let link = null;
         d.links.each((l) => { if (!link && l.data && String(l.data.from) === String(it.from) && String(l.data.to) === String(it.to)) link = l; });
@@ -278,7 +500,7 @@
         marks += `<polyline points="${pts.join(' ')}" fill="none" stroke="${color}" stroke-width="${cur ? 7 : 5}" stroke-linecap="round" stroke-linejoin="round" opacity=".75"/>`;
         const mid = link.midPoint ? d.transformDocToView(link.midPoint) : null;
         if (mid) {
-          const label = DIFF_LABEL.edge;
+          const label = it.label || DIFF_LABEL.edge;
           const lw = label.length * 7 + 14;
           labels += `<rect x="${mid.x - lw / 2}" y="${mid.y - 24}" width="${lw}" height="18" rx="4" fill="${color}"/>` +
             `<text x="${mid.x}" y="${mid.y - 11}" fill="#fff" font-size="12" font-family="system-ui,sans-serif" text-anchor="middle">${label}</text>`;
@@ -297,13 +519,13 @@
       } else {
         marks += `<rect x="${x}" y="${y}" width="${ww}" height="${hh}" rx="6" fill="none" stroke="${color}" stroke-width="${cur ? 6 : 4}"/>`;
       }
-      const label = DIFF_LABEL[it.kind];
+      const label = it.label || DIFF_LABEL[it.kind];
       const lw = label.length * 7 + 14;
       labels += `<rect x="${x + ww - lw}" y="${y - 20}" width="${lw}" height="18" rx="4" fill="${color}"/>` +
-        `<text x="${x + ww - lw / 2}" y="${y - 7}" fill="#fff" font-size="12" font-family="system-ui,sans-serif" text-anchor="middle">${label}</text>`;
+        `<text x="${x + ww - lw / 2}" y="${y - 7}" fill="#fff" font-size="12" font-family="system-ui,sans-serif" text-anchor="middle">${escXml(label)}</text>`;
     });
     S.box.innerHTML = `<svg width="${W}" height="${H}" xmlns="http://www.w3.org/2000/svg">` +
-      (D.dim ? `<path fill-rule="evenodd" fill="rgba(255,255,255,.55)" d="M0 0H${W}V${H}H0Z${holes}"/>` : '') +
+      (D.dim && D.items.length ? `<path fill-rule="evenodd" fill="rgba(255,255,255,.55)" d="M0 0H${W}V${H}H0Z${holes}"/>` : '') +
       marks + labels + '</svg>';
   }
 
@@ -314,14 +536,16 @@
     const b = itemBounds(D.items[D.cur]);
     if (b && b.isReal()) centerOn(b, avoid);
     schedule();
-    post({ type: 'diffShown', count: D.items.length, cur: D.cur, located: !!b });
+    if (D.owner === 'lint') lintPost({ located: !!b });
+    else post({ type: 'diffShown', count: D.items.length, cur: D.cur, located: !!b });
   }
 
-  function diffOff(silent) {
+  function diffOff(silent, reason) {
     if (!D.on) return;
+    const owner = D.owner;
     D.on = false; D.items = []; D.cur = 0;
     if (!S.q) { detach(); if (S.box) S.box.remove(); S.box = null; } else schedule();
-    if (!silent) post({ type: 'diffOff' });
+    if (!silent) post({ type: owner === 'lint' ? 'lintOff' : 'diffOff', reason: reason || '' });
   }
 
   // ---------- Chụp kịch bản ----------
@@ -372,8 +596,9 @@
   // ---------- Lắng nghe (chỉ nghe, không ghi) ----------
   const onViewport = () => schedule();
   const onModel = (e) => {
-    if (!e.isTransactionFinished || !S.q) return;
-    refresh();
+    if (!e.isTransactionFinished) return;
+    if (D.on && D.owner === 'lint') relint();
+    if (S.q) refresh();
   };
   const onLayout = () => { if (S.q) refresh(); };
 
@@ -470,7 +695,7 @@
   // Tự tắt khi rời kịch bản / mở kịch bản khác
   setInterval(() => {
     if ((!S.q && !D.on) || !S.d) return;
-    if (location.href !== S.href || !document.contains(S.d.div)) { if (D.on) diffOff(); if (S.q) off('nav'); S.d = null; }
+    if (location.href !== S.href || !document.contains(S.d.div)) { if (D.on) diffOff(false, 'nav'); if (S.q) off('nav'); S.d = null; }
   }, 800);
 
   window.addEventListener('message', (ev) => {
@@ -510,16 +735,40 @@
         const d = findDiagram();
         if (!d) { post({ type: 'diffShown', count: 0, cur: 0, located: false, error: 'nodiagram' }); return; }
         if (S.q) off();
+        if (D.on && D.owner !== 'cmp') diffOff();
         if (d !== S.d) S.d = d;
         const fresh = !D.on;
-        D.on = true; D.items = m.items || []; D.cur = 0; D.dim = m.dim !== false; S.href = location.href;
+        D.on = true; D.owner = 'cmp'; D.items = m.items || []; D.cur = 0; D.dim = m.dim !== false; S.href = location.href;
         if (fresh) attach();
         ensureBox();
         if (D.items.length) diffGo(0, m.avoid); else { schedule(); post({ type: 'diffShown', count: 0, cur: 0, located: false }); }
       } else if (m.op === 'diffGo') {
         diffGo(m.k, m.avoid);
       } else if (m.op === 'diffOff') {
-        diffOff();
+        if (D.owner === 'cmp') diffOff();
+      } else if (m.op === 'lint') {
+        // Soát lỗi kịch bản đang mở; show: tô các vị trí có lỗi lên graph và nhảy tới vị trí đầu
+        const d = findDiagram();
+        if (!d) { if (D.on && D.owner === 'lint') diffOff(); post({ type: 'lint', available: false }); return; }
+        LT.opt = { info: m.info !== false, maxChars: Number(m.maxChars) || 182 };
+        LT.name = guessName(d);
+        const showing = D.on && D.owner === 'lint' && d === S.d;
+        if (!m.show && !showing) { LT.res = lint(d, LT.opt); lintPost(); return; }
+        if (S.q) off();
+        if (D.on && D.owner !== 'lint') diffOff();
+        if (D.on && d !== S.d) diffOff(true);
+        S.d = d;
+        LT.res = lint(d, LT.opt);
+        const fresh = !D.on;
+        D.on = true; D.owner = 'lint'; D.items = LT.res.items; D.dim = true; S.href = location.href;
+        if (fresh) attach();
+        ensureBox();
+        if (m.show && D.items.length) diffGo(Number.isInteger(m.k) && m.k >= 0 ? m.k : 0, m.avoid);
+        else { if (D.cur >= D.items.length) D.cur = 0; schedule(); lintPost(); }
+      } else if (m.op === 'lintGo') {
+        if (D.on && D.owner === 'lint') diffGo(m.k, m.avoid);
+      } else if (m.op === 'lintOff') {
+        if (D.on && D.owner === 'lint') diffOff();
       }
     } catch (e) {
       post({ type: 'error', message: String(e && e.message || e) });

@@ -537,6 +537,9 @@
     .drow .dh .vid { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11px; font-weight: 600; color: #374151; min-width: 46px; }
     .drow .dh .dt { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11px; color: #4b5563; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; }
     .drow .dd { padding: 0 8px 8px; }
+    .dk.lv-error { background: #fee2e2; color: #991b1b; } .dk.lv-warn { background: #fef3c7; color: #92400e; } .dk.lv-info { background: #dbeafe; color: #1e40af; }
+    .drow .dh .lt { font-size: 12px; color: #1f2328; flex: 1; }
+    .drow .ldet { padding: 0 8px 7px; font-size: 11px; color: #6b7280; line-height: 1.45; }
     .ld { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11px; white-space: pre-wrap; word-break: break-all; border: 1px solid #eef0f3; border-radius: 6px; overflow: hidden; }
     .ld div { padding: 1px 6px; }
     .ld .a { background: #dcfce7; color: #14532d; } .ld .r { background: #fee2e2; color: #7f1d1d; text-decoration: line-through; } .ld .c { color: #6b7280; }
@@ -584,6 +587,7 @@
       <button data-tab="tc">Test case</button>
       <button data-tab="search" title="Tìm biến hoặc chuỗi trong kịch bản đang mở (Ctrl+Shift+F)">Tìm</button>
       <button data-tab="compare" title="So sánh hai lần chụp kịch bản">So sánh</button>
+      <button data-tab="lint" title="Soát lỗi kịch bản đang mở: node cụt, thiếu nhánh default, nhãn trùng…">Soát lỗi</button>
     </nav>
     <div class="sub" id="sub"></div>
     <div class="body" id="body"></div>
@@ -612,7 +616,7 @@
 
   // ---------- Tab công cụ, thanh trên / thanh dưới ----------
   // Mỗi màn thuộc một tab. Tab Test case nhớ màn con gần nhất (đang sửa case nào, đang ở Cấu hình…)
-  const TAB_OF = { list: 'tc', edit: 'tc', result: 'tc', vars: 'tc', help: 'tc', sample: 'tc', search: 'search', compare: 'compare' };
+  const TAB_OF = { list: 'tc', edit: 'tc', result: 'tc', vars: 'tc', help: 'tc', sample: 'tc', search: 'search', compare: 'compare', lint: 'lint' };
   const tabOf = (v) => TAB_OF[v.name] || 'tc';
   let tcLast = { name: 'list' };
   const helpOpen = {};
@@ -642,6 +646,7 @@
     const cur = tabOf(view);
     if (t === 'search') return openSearch();
     if (t === 'compare') return openCompare();
+    if (t === 'lint') return openLint();
     // Bấm lại tab Test case khi đang ở màn con thì về danh sách; từ tab khác sang thì về màn con gần nhất
     if (cur === 'tc') return view.name === 'list' ? undefined : goList();
     view = tcLast.name === 'edit' && !cases.some((c) => c.id === tcLast.id) ? { name: 'list' } : tcLast;
@@ -665,6 +670,7 @@
     const t = lv.tc || { name: 'list' };
     tcLast = t.name === 'edit' && !cases.some((c) => c.id === t.id) ? { name: 'list' } : t;
     if (lv.tab === 'search') { view = { name: 'search' }; vsSend('status'); } else if (lv.tab === 'compare') view = { name: 'compare' };
+    else if (lv.tab === 'lint') { view = { name: 'lint' }; lint.tries = 0; lintRun(true); }
     else view = tcLast;
   }
 
@@ -725,7 +731,7 @@
     shadow.querySelectorAll('#tabs [data-tab]').forEach((b) => {
       const t = b.dataset.tab;
       b.classList.toggle('on', t === tabOf(view));
-      const lit = (t === 'search' && vs.active) || (t === 'compare' && cmp.shown);
+      const lit = (t === 'search' && vs.active) || (t === 'compare' && cmp.shown) || (t === 'lint' && lint.shown);
       const dot = b.querySelector('.tdot');
       if (lit && !dot) b.insertAdjacentHTML('beforeend', '<span class="tdot"></span>'); else if (!lit && dot) dot.remove();
     });
@@ -744,7 +750,7 @@
 
   function renderView(body) {
     if (recording && tabOf(view) === 'tc') return renderRecording(body);
-    ({ list: renderList, edit: renderEdit, result: renderResult, vars: renderVars, help: renderHelp, sample: renderSample, search: renderSearch, compare: renderCompare }[view.name] || renderList)(body);
+    ({ list: renderList, edit: renderEdit, result: renderResult, vars: renderVars, help: renderHelp, sample: renderSample, search: renderSearch, compare: renderCompare, lint: renderLint }[view.name] || renderList)(body);
   }
 
   function renderRecording(body) {
@@ -1247,6 +1253,13 @@
       'Mở bản Đích hoặc Nguồn thì thay đổi được tô lên graph: cam là sửa, xanh là cần thêm, đỏ là cần xoá; node chỉ có ở bản kia vẽ nét đứt. Nhảy qua từng thay đổi bằng Trước / Sau.',
       '<b>Copy báo cáo</b> để dán vào Jira / checklist deploy.',
     ]],
+    lint: ['Soát lỗi', [
+      'Đọc kịch bản đang mở và liệt kê chỗ có thể sai: <b>Lỗi</b> (đỏ) là chắc chắn sai, <b>Cảnh báo</b> (cam) nên xem lại, <b>Gợi ý</b> (xanh) có thể vẫn đúng ý đồ.',
+      'Luật: node cụt (không phải End mà không có cạnh ra) · không đi tới được từ Begin · thiếu nhánh <code>default</code> · hai cạnh cùng nhãn · nhãn chồng nhau (vd <code>"1"</code> và <code>"[1-3]"</code>) · regex sai · End vẫn có cạnh ra · cạnh trỏ tới node không tồn tại · <code>default_next_state</code> lệch với cạnh default · màn hình quá giới hạn ký tự · menu ghi lựa chọn mà node nhập không có nhánh riêng.',
+      'Nhãn có dấu nháy được hiểu là regex khớp nguyên giá trị (<code>"[0#]"</code>, <code>"\\d{4}"</code>); nhãn không nháy là <code>default</code>, <code>BACK</code>, <code>true</code>, <code>false</code>. Node Begin có nội dung (vd <code>overdraft_bundle_sw</code>) là điểm nhảy sang luồng khác nên không cần cạnh ra.',
+      'Các vị trí có vấn đề được tô lên graph; bấm một dòng hoặc <b>Trước / Sau</b> để nhảy tới. Đang tô mà sửa graph thì danh sách tự cập nhật. Chỉ đọc, không sửa kịch bản.',
+      '<b>Copy báo cáo</b> để dán vào Jira / review.',
+    ]],
   };
   const helpList = (key) => `<ol>${HELP[key][1].map((x) => `<li>${x}</li>`).join('')}</ol>`;
   function renderHelp(body) {
@@ -1320,6 +1333,8 @@
     nodes: 0, result: null, error: '',
   };
   let vsTimer = null;
+  // Soát lỗi kịch bản (luật nằm ở graph.js, chạy trong trang)
+  const lint = { result: null, shown: false, cur: -1, located: true, busy: false, unavailable: false, tries: 0 };
   const unresolvedVar = (note) => { const m = /biến chưa được thay giá trị "#([A-Za-z0-9_]+\$?)"/.exec(note || ''); return m ? m[1] : ''; };
   const vsSend = (op, extra = {}) => window.postMessage({ __ussdDT: 'cmd', op, ...extra }, '*');
   const panelRect = () => {
@@ -1353,16 +1368,22 @@
   function updateChips() {
     const searchOn = vs.active && vs.result;
     const diffOn = !searchOn && typeof cmp !== 'undefined' && cmp.shown;
-    const label = searchOn ? `Đang tìm: ${vs.result.q}` : (diffOn ? 'Đang tô kết quả so sánh' : '');
-    const homeView = searchOn ? 'search' : 'compare';
-    $('#schip').hidden = !((searchOn || diffOn) && $('#panel').hidden);
+    const lintOn = !searchOn && !diffOn && lint.shown;
+    const label = searchOn ? `Đang tìm: ${vs.result.q}` : (diffOn ? 'Đang tô kết quả so sánh' : (lintOn ? 'Đang tô kết quả soát lỗi' : ''));
+    const homeView = searchOn ? 'search' : (diffOn ? 'compare' : 'lint');
+    const anyOn = searchOn || diffOn || lintOn;
+    $('#schip').hidden = !(anyOn && $('#panel').hidden);
     $('#schipOpen').textContent = label;
-    $('#hchip').hidden = !((searchOn || diffOn) && view.name !== homeView);
+    $('#hchip').hidden = !(anyOn && view.name !== homeView);
     $('#hchipQ').textContent = label;
     $('#hchipQ').title = label;
   }
-  const chipOpen = () => (vs.active ? openSearch() : openCompare());
-  const chipOff = () => (vs.active ? vsOff() : cmpHide());
+  const chipOpen = () => (vs.active ? openSearch() : cmp.shown ? openCompare() : openLint());
+  const chipOff = () => {
+    if (vs.active) vsOff();
+    else if (cmp.shown) cmpHide();
+    else { lintHide(); if (view.name === 'lint') render(); }
+  };
   $('#schipOpen').onclick = chipOpen;
   $('#schipOff').onclick = chipOff;
   $('#hchipQ').onclick = chipOpen;
@@ -1390,6 +1411,13 @@
       updateChips(); if (view.name === 'compare') render(); return;
     } else if (m.type === 'diffOff') {
       cmp.shown = false; updateChips(); if (view.name === 'compare') render(); return;
+    } else if (m.type === 'lint') {
+      lintOnResult(m); return;
+    } else if (m.type === 'lintOff') {
+      lint.shown = false;
+      // Rời kịch bản: kết quả cũ không còn đúng; đang ở tab Soát lỗi thì soát kịch bản mới khi nó tải xong
+      if (m.reason === 'nav') { lint.result = null; if (view.name === 'lint') { lint.tries = 0; setTimeout(() => { if (view.name === 'lint' && !lint.result) lintRun(true); }, 1500); } }
+      updateChips(); if (view.name === 'lint') render(); return;
     }
     if (m.type === 'result') { cmp.shown = false; } // tìm biến thay chỗ lớp tô so sánh
     updateChips();
@@ -1826,6 +1854,102 @@
     });
   }
 
+  // ---------- Soát lỗi kịch bản ----------
+  const LINT_LEVEL = { error: 'Lỗi', warn: 'Cảnh báo', info: 'Gợi ý' };
+  function lintRun(show, k) {
+    lint.busy = true;
+    vsSend('lint', { show: !!show, k, info: settings.lintInfo !== false, maxChars: limits().maxChars, avoid: panelRect() });
+  }
+  function lintHide() { vsSend('lintOff'); lint.shown = false; updateChips(); }
+  function openLint() {
+    $('#panel').hidden = false;
+    view = { name: 'lint' };
+    // Đang tô thì danh sách đã tự cập nhật theo graph: không soát lại để graph không bị nhảy
+    if (!lint.shown) { lint.tries = 0; lintRun(true); }
+    render(); updateChips();
+  }
+  function lintOnResult(m) {
+    lint.busy = false;
+    if (!m.available) {
+      lint.result = null; lint.shown = false; lint.unavailable = true;
+      // Graph của CMS có thể chưa tải xong (vd vừa F5): thử lại vài lần
+      if (view.name === 'lint' && lint.tries < 10) { lint.tries++; setTimeout(() => { if (view.name === 'lint' && !lint.result) lintRun(true); }, 1500); }
+    } else {
+      lint.unavailable = false; lint.result = m; lint.shown = m.shown; lint.cur = m.cur;
+      if (m.located !== undefined) lint.located = m.located !== false;
+      if (m.shown) { vs.active = false; vs.result = null; cmp.shown = false; } // graph chỉ bật một chế độ tô
+    }
+    updateChips();
+    if (view.name === 'lint') render();
+  }
+  const lintWhere = (i) => (i.edge ? `Cạnh ${i.from} → ${i.to}` : `ID ${i.key}`);
+  const lintVisible = (r) => r.issues.filter((i) => settings.lintInfo !== false || i.level !== 'info');
+  function lintReport() {
+    const r = lint.result;
+    const sid = (location.pathname.match(/config-ussd\/(\d+)/) || [])[1];
+    const list = lintVisible(r);
+    const out = [`Soát lỗi kịch bản: ${r.name || 'Kịch bản'} (${location.host}${sid ? ', ID ' + sid : ''})`,
+      `${r.counts.error} lỗi · ${r.counts.warn} cảnh báo · ${r.counts.info} gợi ý · ${r.nodes} node, ${r.links} cạnh`];
+    if (!list.length) out.push('Không thấy lỗi nào.');
+    list.forEach((i) => out.push(`- [${LINT_LEVEL[i.level]}] ${lintWhere(i)}: ${i.title}. ${i.detail}`));
+    return out.join('\n');
+  }
+  function renderLint(body) {
+    const r = lint.result;
+    const list = r ? lintVisible(r) : [];
+    const hiddenInfo = r && settings.lintInfo === false ? r.counts.info : 0;
+    let bar = '';
+    if (r) {
+      const nav = lint.shown && r.items
+        ? `<button class="b sm" id="lPrev">‹ Trước</button><span class="muted">Vị trí ${lint.cur + 1}/${r.items}</span><button class="b sm" id="lNext">Sau ›</button>` : '';
+      bar = `<div class="row">${list.length ? (lint.shown ? nav + '<button class="b sm" id="lHide">Tắt tô</button>' : '<button class="b sm" id="lShow">Tô lên graph</button>') : ''}
+        <button class="b sm" id="lCopy" style="margin-left:auto">Copy báo cáo</button></div>`;
+    }
+    setSub(`<div class="row"><span class="ttl">Soát lỗi kịch bản</span><span class="sp"></span>
+      <button class="b p" id="lRun" ${lint.busy ? 'disabled' : ''} title="Soát lại kịch bản đang mở">${lint.busy ? 'Đang soát…' : 'Soát lại'}</button>${HELP_BTN}</div>${bar}`);
+    if (!r) {
+      body.innerHTML = lint.unavailable
+        ? '<div class="muted">Không thấy kịch bản trên trang này. Mở một kịch bản (Config USSD → Edit) rồi bấm <b>Soát lại</b>.</div>'
+        : '<div class="muted">Đang soát…</div>';
+    } else {
+      const sec = (lv) => {
+        const rows = list.filter((i) => i.level === lv);
+        if (!rows.length) return '';
+        return `<div class="vsec">${LINT_LEVEL[lv]} (${rows.length})</div>` + rows.map((i) => `<div class="drow ${lint.shown && i.item >= 0 && i.item === lint.cur ? 'cur' : ''}">
+          <div class="dh" data-lgo="${i.item}"><span class="dk lv-${i.level}">${LINT_LEVEL[i.level]}</span><span class="vid">${esc(i.edge ? i.from + ' → ' + i.to : 'ID ' + i.key)}</span><span class="lt">${esc(i.title)}</span></div>
+          ${i.detail ? `<div class="ldet">${esc(i.detail)}</div>` : ''}</div>`).join('');
+      };
+      body.innerHTML = `
+        ${list.length
+          ? `<div class="dsum">${r.name ? esc(r.name) + ': ' : ''}${r.counts.error} lỗi · ${r.counts.warn} cảnh báo · ${settings.lintInfo === false ? `${r.counts.info} gợi ý (đang ẩn)` : `${r.counts.info} gợi ý`}</div>`
+          : `<div class="dsum same">${r.name ? esc(r.name) + ': ' : ''}không thấy lỗi nào trong ${r.nodes} node, ${r.links} cạnh${hiddenInfo ? ` (đang ẩn ${hiddenInfo} gợi ý)` : ''}.</div>`}
+        <div class="row" style="gap:14px">
+          <label class="inline"><input type="checkbox" id="lInfo" ${settings.lintInfo !== false ? 'checked' : ''}> Hiện gợi ý</label>
+          <span class="muted">${lint.shown ? 'Đang tô: sửa graph xong danh sách tự cập nhật.' : 'Bấm một dòng để tô và nhảy tới.'}</span>
+        </div>
+        ${lint.shown && lint.located === false ? '<div class="note w">Không tìm thấy vị trí này trên graph.</div>' : ''}
+        ${sec('error')}${sec('warn')}${sec('info')}`;
+    }
+    $('#lRun').onclick = () => { lint.tries = 0; lintRun(true); render(); };
+    const sh = $('#lShow'); if (sh) sh.onclick = () => lintRun(true);
+    const hd = $('#lHide'); if (hd) hd.onclick = () => { lintHide(); render(); };
+    const pv = $('#lPrev'); if (pv) pv.onclick = () => vsSend('lintGo', { k: lint.cur - 1, avoid: panelRect() });
+    const nx = $('#lNext'); if (nx) nx.onclick = () => vsSend('lintGo', { k: lint.cur + 1, avoid: panelRect() });
+    const cp = $('#lCopy'); if (cp) cp.onclick = async () => {
+      const txt = lintReport();
+      if (await copyText(txt)) { cp.textContent = 'Đã copy'; toast('Đã copy báo cáo soát lỗi.'); } else showText('Không copy tự động được. Bấm Ctrl+C để copy:', txt);
+    };
+    const li = $('#lInfo'); if (li) li.onchange = async (e) => {
+      settings.lintInfo = e.target.checked; await store.set(K_SETTINGS, settings);
+      lintRun(false); render();
+    };
+    body.querySelectorAll('[data-lgo]').forEach((el) => el.onclick = () => {
+      const k = +el.dataset.lgo;
+      if (k < 0) return;
+      if (lint.shown) vsSend('lintGo', { k, avoid: panelRect() }); else lintRun(true, k);
+    });
+  }
+
   function setFab(state) {
     const f = $('#fab');
     f.classList.remove('pass', 'fail', 'running');
@@ -1881,10 +2005,10 @@
       e.preventDefault(); e.stopPropagation(); openSearch(); return;
     }
     // Esc tắt tìm trước tiên: khi đang ở panel, hoặc đang đứng trên graph / trang (không ở hộp thoại của CMS)
-    if (e.key === 'Escape' && (vs.active || cmp.shown) && !shadow.querySelector('.modal')) {
+    if (e.key === 'Escape' && (vs.active || cmp.shown || lint.shown) && !shadow.querySelector('.modal')) {
       const ae = document.activeElement;
       const onGraph = !ae || ae === document.body || ae.tagName === 'CANVAS';
-      if (inPanel || onGraph) { e.preventDefault(); if (vs.active) vsOff(); else { cmpHide(); if (view.name === 'compare') render(); } return; }
+      if (inPanel || onGraph) { e.preventDefault(); chipOff(); if (view.name === 'compare') render(); return; }
     }
     if ($('#panel').hidden) return;
     if (e.key === 'Escape') {
