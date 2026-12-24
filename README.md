@@ -1,11 +1,12 @@
-# USSD DevToolkit (extension, bản 0.14.0)
+# USSD DevToolkit (extension, bản 0.15.0)
 
 Bộ công cụ cho USSD trên CMS (trước đây tên là USSD Auto Test):
 - **Auto test**: tự bấm Emulator, so màn hình trả về với kết quả mong đợi, đánh dấu từng bước đúng/sai và sinh nội dung bug theo format Jira.
 - **Tìm biến** (Ctrl+Shift+F): chiếu sáng các node trong kịch bản đang mở có gán / dùng / rẽ theo một biến; tích **Chứa chuỗi** để tìm chữ bất kỳ (không phân biệt hoa thường) trong nội dung node và nhãn cạnh.
 - **So sánh kịch bản**: chụp Nguồn (bản mới, vd staging) và Đích (bản cần cập nhật, vd sandbox) rồi đối chiếu: biết Đích cần sửa gì để giống Nguồn, thay đổi được tô lên graph.
+- **Soát lỗi kịch bản**: liệt kê chỗ có thể sai trong kịch bản đang mở (node cụt, node không đi tới được, thiếu nhánh `default`, nhãn trùng / chồng nhau, regex sai…) và tô lên graph.
 
-Extension không sửa code CMS và không sửa kịch bản: phần tìm biến và so sánh chỉ đọc graph và vẽ một lớp phủ riêng lên trên.
+Extension không sửa code CMS và không sửa kịch bản: phần tìm biến, so sánh và soát lỗi chỉ đọc graph và vẽ một lớp phủ riêng lên trên.
 
 Chạy được trên các môi trường:
 
@@ -35,7 +36,7 @@ Test case và biến vẫn được giữ lại, vì extension lưu thêm một 
 3. Tải lại (F5) trang CMS.
 
 ## Sử dụng
-Mở nút **DevToolkit** (góc dưới bên trái). Ba công cụ nằm ở ba tab **Test case**, **Tìm**, **So sánh**. Nút **?** trên mỗi màn hiện hướng dẫn cho màn đó; hướng dẫn đầy đủ ở menu **⋯ → Chú thích đầy đủ**.
+Mở nút **DevToolkit** (góc dưới bên trái). Các công cụ nằm ở bốn tab **Test case**, **Tìm**, **So sánh**, **Soát lỗi**. Nút **?** trên mỗi màn hiện hướng dẫn cho màn đó; hướng dẫn đầy đủ ở menu **⋯ → Chú thích đầy đủ**.
 
 **Mẫu test case / nhờ AI thiết kế test**: menu **⋯ → Mẫu test case (cho AI)**. Bấm **Copy prompt cho AI**, dán vào ChatGPT / Claude, điền mô tả luồng; AI trả về JSON để **⋯ → Import**. Cũng có nút copy / tải file JSON mẫu. Bộ mẫu nằm trong `sample.js`, sửa ở đó để đổi mẫu cho cả nhóm.
 
