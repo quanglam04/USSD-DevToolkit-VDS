@@ -1,5 +1,12 @@
 # Lịch sử phiên bản
 
+## 0.14.0 – 24/12/2026
+- **Mẫu test case (cho AI)** trong menu **⋯**: bộ 9 case mẫu dùng đủ mọi tính năng của định dạng test case, để mọi người copy và để AI thiết kế test.
+  - **Copy prompt cho AI**: hướng dẫn định dạng bắt buộc (các trường, 5 kiểu so, placeholder, biến, thư mục), các nhóm tình huống phải phủ (happy path, điều hướng, dữ liệu sai, giá trị biên, quy tắc nghiệp vụ, hiển thị) kèm bộ mẫu. Dán vào ChatGPT / Claude, điền mô tả luồng, AI trả về JSON để Import.
+  - **Copy JSON mẫu**, **Tải file .json** (`ussd-testcase-mau.json`), **Import mẫu vào danh sách** (thư mục **Mẫu**).
+  - Mẫu phủ: `equals` / `contains` / `not_contains` / `regex` / `any`; `{số}` `{chữ}` `{bất kỳ}` (cả trong regex); biến `#PIN`, `#RECEIVER`; thư mục con; happy path, chọn ngoài menu, quay lại, dữ liệu sai, giá trị biên, sai PIN, số dư không đủ.
+- Bộ mẫu và prompt nằm ở file mới `sample.js`: cập nhật phải giải nén đủ cả thư mục.
+
 ## 0.13.0 – 24/12/2026
 - **Tab công cụ**: ba tab **Test case** | **Tìm** | **So sánh** ngay dưới tiêu đề, chuyển qua lại bằng một cú bấm. Tab Test case nhớ màn đang dở (đang sửa case nào, đang ở Cấu hình…). Chấm tím trên tab cho biết công cụ đó đang tô lên graph.
 - **Thanh trên cố định** ở mọi màn, không cần cuộn xuống cuối nữa:

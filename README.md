@@ -1,4 +1,4 @@
-# USSD DevToolkit (extension, bản 0.13.0)
+# USSD DevToolkit (extension, bản 0.14.0)
 
 Bộ công cụ cho USSD trên CMS (trước đây tên là USSD Auto Test):
 - **Auto test**: tự bấm Emulator, so màn hình trả về với kết quả mong đợi, đánh dấu từng bước đúng/sai và sinh nội dung bug theo format Jira.
@@ -37,8 +37,10 @@ Test case và biến vẫn được giữ lại, vì extension lưu thêm một 
 ## Sử dụng
 Mở nút **DevToolkit** (góc dưới bên trái). Ba công cụ nằm ở ba tab **Test case**, **Tìm**, **So sánh**. Nút **?** trên mỗi màn hiện hướng dẫn cho màn đó; hướng dẫn đầy đủ ở menu **⋯ → Chú thích đầy đủ**.
 
+**Mẫu test case / nhờ AI thiết kế test**: menu **⋯ → Mẫu test case (cho AI)**. Bấm **Copy prompt cho AI**, dán vào ChatGPT / Claude, điền mô tả luồng; AI trả về JSON để **⋯ → Import**. Cũng có nút copy / tải file JSON mẫu. Bộ mẫu nằm trong `sample.js`, sửa ở đó để đổi mẫu cho cả nhóm.
+
 ## Cập nhật lên bản mới
-Bản 0.9.0 thêm file `graph.js`, nên phải giải nén đủ cả thư mục. Test case và cấu hình cũ vẫn giữ nguyên.
+Bản 0.9.0 thêm file `graph.js`, bản 0.14.0 thêm file `sample.js`, nên phải giải nén đủ cả thư mục. Test case và cấu hình cũ vẫn giữ nguyên.
 
 1. Giải nén đè lên thư mục cũ.
 2. Firefox: bấm **Reload** trong `about:debugging`. Chrome: bấm nút ↻ trong `chrome://extensions`.
