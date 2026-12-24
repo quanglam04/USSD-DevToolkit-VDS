@@ -742,7 +742,7 @@
         <button class="b r" id="rec">Record</button>
         <button class="b" id="runAll" ${dis}>Chạy tất cả</button>
         <button class="b" id="vars">Cấu hình</button>
-        <button class="b" id="vsOpen" title="Tìm biến trong kịch bản đang mở (Ctrl+Shift+F)">Tìm biến</button>
+        <button class="b" id="vsOpen" title="Tìm biến hoặc chuỗi trong kịch bản đang mở (Ctrl+Shift+F)">Tìm biến</button>
         <button class="b" id="cmpOpen" title="So sánh hai lần chụp kịch bản (trước/sau khi sửa, staging/UAT)">So sánh</button>
         <button class="b" id="exp">Export</button>
         <button class="b" id="imp">Import</button>
@@ -1092,7 +1092,7 @@
         <li><b>Cấu hình</b>: mỗi môi trường một bảng biến dùng chung cho mọi case. <b>MSISDN</b> tự điền vào Emulator trước mỗi case; <b>PIN</b> và biến khác dùng trong bước bằng <code>#PIN</code>, <code>#TÊN</code>.</li>
         <li>Kết quả: xanh là đúng, đỏ là sai, vàng là phản hồi chậm (ngưỡng đặt ở tab Cấu hình). Dòng khác mong đợi được tô đỏ. Bấm vào một bước để xem chi tiết.</li>
         <li>Luật chung luôn bật: báo sai nếu màn hình chỉ có "Success", báo bảo trì/timeout, còn biến chưa thay giá trị (vd <code>#MENU_NAME</code>), dấu nháy bị nhân đôi, lỗi font, menu có lựa chọn trùng nhau, số sai định dạng (vd <code>11,,951</code>), hoặc màn hình vượt giới hạn ký tự (dài quá ngưỡng hoặc bị cắt thành "...").</li>
-        <li><b>Tìm biến</b> (Ctrl+Shift+F): gõ tên biến, các node trong kịch bản đang mở có dùng biến đó được chiếu sáng, phần còn lại làm mờ. Nhãn <b>Gán</b> (<code>#VAR:</code>, <code>ctx.put</code>), <b>Dùng</b> (<code>#VAR</code>), <b>Rẽ</b> (<code>?VAR</code>). Bấm một dòng hoặc Enter / Shift+Enter để nhảy node. Ô tìm trống thì liệt kê biến được dùng mà không node nào gán. Chỉ đọc, không sửa graph. Tắt bằng Esc hoặc ✕.</li>
+        <li><b>Tìm biến</b> (Ctrl+Shift+F): gõ tên biến, các node trong kịch bản đang mở có dùng biến đó được chiếu sáng, phần còn lại làm mờ. Nhãn <b>Gán</b> (<code>#VAR:</code>, <code>ctx.put</code>), <b>Dùng</b> (<code>#VAR</code>), <b>Rẽ</b> (<code>?VAR</code>). Tích <b>Chứa chuỗi</b> để tìm chữ bất kỳ (không phân biệt hoa thường) trong nội dung node và nhãn cạnh. Bấm một dòng hoặc Enter / Shift+Enter để nhảy tới. Chỉ đọc, không sửa graph. Tắt bằng Esc hoặc ✕.</li>
         <li><b>So sánh</b>: bấm <b>Chụp</b> ở ô Nguồn và ô Đích (mỗi lần chụp lấy kịch bản đang mở), rồi <b>Đối chiếu</b>. Nguồn là bản mới (vd staging), Đích là bản cần cập nhật (vd sandbox). Kết quả cho biết Đích cần sửa gì để giống Nguồn: dòng − là nội dung của Đích, dòng + là nội dung của Nguồn; node cần thêm, cần xoá; cạnh đổi nhãn/đổi đích. Hai ô dùng chung mọi tab và môi trường. Mở bản Đích hoặc Nguồn thì thay đổi được tô lên graph: cam là sửa, xanh là cần thêm, đỏ là cần xoá; node chỉ có ở bản kia vẽ nét đứt. <b>Copy báo cáo</b> để dán vào Jira.</li>
         <li>Mã Jira bấm được để mở ticket. Nhãn PASS/FAIL ở danh sách là kết quả lần chạy gần nhất.</li>
         <li><b>Copy bug</b>: copy nội dung theo format Jira, dán thẳng lên Jira.</li>
@@ -1110,7 +1110,7 @@
     text: '',          // chữ đang gõ trong ô tìm
     active: false,     // đang có highlight trên graph
     available: null,   // trang hiện tại có graph không (null = chưa hỏi)
-    nodes: 0, orphans: [], result: null, error: '',
+    nodes: 0, result: null, error: '',
   };
   let vsTimer = null;
   const unresolvedVar = (note) => { const m = /biến chưa được thay giá trị "#([A-Za-z0-9_]+\$?)"/.exec(note || ''); return m ? m[1] : ''; };
@@ -1166,7 +1166,7 @@
     if (ev.source !== window || !ev.data || ev.data.__ussdDT !== 'res') return;
     const m = ev.data;
     if (m.type === 'status') {
-      vs.available = m.available; vs.nodes = m.nodes; vs.orphans = m.orphans || [];
+      vs.available = m.available; vs.nodes = m.nodes;
       if (!m.available) { vs.active = false; vs.result = null; }
     } else if (m.type === 'result') {
       vs.active = true; vs.result = m; vs.error = ''; vs.available = true;
@@ -1189,6 +1189,9 @@
     if (view.name === 'search') render();
   });
 
+  const vsPlaceholder = () => (settings.vsContains
+    ? 'Chuỗi bất kỳ trong node / nhãn cạnh, vd success, getBalance, E102'
+    : 'Tên biến, vd #PIN. Tìm chữ bất kỳ: tích Chứa chuỗi');
   const ROLE_NAME = { set: 'Gán', use: 'Dùng', route: 'Rẽ', contains: 'Chứa' };
   function markSnip(sn, q, contains) {
     const t = esc(sn);
@@ -1196,7 +1199,7 @@
     const needle = contains ? String(q).trim() : name;
     if (!needle) return t;
     const en = esc(needle).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    return t.replace(new RegExp(en, 'g'), (x) => `<mark>${x}</mark>`);
+    return t.replace(new RegExp(en, contains ? 'gi' : 'g'), (x) => `<mark>${x}</mark>`);
   }
 
   function renderSearch(body) {
@@ -1209,34 +1212,32 @@
     } else if (vs.available === null && !r) {
       main = '<div class="muted" style="margin-top:10px">Đang đọc kịch bản…</div>';
     } else if (!String(q).trim()) {
-      const o = vs.orphans;
-      main = `<div class="vsec">Biến được dùng nhưng không có node nào gán trong kịch bản này (${o.length})</div>
-        ${o.length ? o.map((x) => `<div class="vrow" data-vsq="${esc(x.name)}"><span class="vid">#${esc(x.name)}</span><span class="muted">node ${esc(x.nodes.join(', '))}</span></div>`).join('')
-          : '<div class="muted">Không có. Mọi biến dùng trong kịch bản đều được gán ở đâu đó trong kịch bản.</div>'}
-        <div class="muted" style="margin-top:8px">Danh sách này có thể gồm cả biến được gán từ Load field của API, từ kết quả login, hoặc từ kịch bản khác. Bấm một biến để xem nó nằm ở đâu.</div>`;
+      main = `<div class="muted" style="margin-top:10px">Gõ tên biến để xem nó được <b>gán</b> / <b>dùng</b> / <b>rẽ</b> ở node nào. Muốn tìm chữ bất kỳ (tên API, mã lỗi, câu trên màn hình) thì tích <b>Chứa chuỗi</b>: tìm cả trong nội dung node lẫn nhãn cạnh, không phân biệt hoa thường.</div>`;
     } else if (r) {
       const c = r.counts;
       const noSet = !r.contains && r.hits.length && !c.set;
+      const nNode = r.hits.filter((h) => !h.edge).length, nEdge = r.hits.length - nNode;
       const sumTxt = r.contains
-        ? `${r.hits.length} node · ${c.contains} chỗ chứa`
+        ? `${nNode} node${nEdge ? ` · ${nEdge} cạnh` : ''} · ${c.contains} chỗ chứa`
         : `${r.hits.length} node · ${c.set} gán · ${c.use} dùng · ${c.route} rẽ`;
+      const hitName = (h) => (h.edge ? `Cạnh ${h.key}` : `ID ${h.key}`);
       const rows = [];
-      r.hits.forEach((h, k) => h.roles.forEach((ro) => rows.push({ k, key: h.key, role: ro.role, snip: ro.snip })));
-      const sec = (role) => {
-        const list = rows.filter((x) => x.role === role);
-        return `<div class="vsec">${ROLE_NAME[role]} (${list.length})</div>
-          ${list.length ? list.map((x) => `<div class="vrow ${x.k === r.cur ? 'cur' : ''}" data-vsgo="${x.k}" title="Bấm để nhảy tới node ${esc(x.key)}">
-              <span class="vid">ID ${esc(x.key)}</span><span class="vsn">${markSnip(x.snip, r.q, r.contains)}</span></div>`).join('')
-            : `<div class="muted" style="padding:2px 8px">${role === 'set' ? 'Không có node nào gán biến này' : 'Không có'}</div>`}`;
-      };
+      r.hits.forEach((h, k) => h.roles.forEach((ro) => rows.push({ k, key: h.key, edge: !!h.edge, role: ro.role, snip: ro.snip })));
+      const secOf = (title, list, empty) => `<div class="vsec">${title} (${list.length})</div>
+          ${list.length ? list.map((x) => `<div class="vrow ${x.k === r.cur ? 'cur' : ''}" data-vsgo="${x.k}" title="Bấm để nhảy tới ${x.edge ? 'cạnh' : 'node'} ${esc(x.key)}">
+              <span class="vid">${esc(hitName(x))}</span><span class="vsn">${markSnip(x.snip, r.q, r.contains)}</span></div>`).join('')
+            : `<div class="muted" style="padding:2px 8px">${empty}</div>`}`;
+      const sec = (role) => secOf(ROLE_NAME[role], rows.filter((x) => x.role === role), role === 'set' ? 'Không có node nào gán biến này' : 'Không có');
+      const secContains = () => secOf('Trong nội dung node', rows.filter((x) => !x.edge), 'Không có') +
+        (nEdge ? secOf('Trong nhãn cạnh', rows.filter((x) => x.edge), 'Không có') : '');
       main = r.hits.length ? `
         <div class="vsum ${noSet ? 'warn' : ''}">${esc(sumTxt)}</div>
         ${noSet ? '<div class="note w" style="margin:-4px 0 6px">Không node nào gán biến này trong kịch bản đang mở. Có thể nó đến từ Load field của API, từ kịch bản khác, hoặc chưa được gán (lỗi).</div>' : ''}
-        <div class="vnav"><button class="b sm" id="vsPrev" title="Shift+Enter">‹ Trước</button><span class="muted">Node ${r.cur + 1}/${r.hits.length} · ID ${esc(r.hits[r.cur].key)}</span><button class="b sm" id="vsNext" title="Enter">Sau ›</button></div>
+        <div class="vnav"><button class="b sm" id="vsPrev" title="Shift+Enter">‹ Trước</button><span class="muted">${r.cur + 1}/${r.hits.length} · ${esc(hitName(r.hits[r.cur]))}</span><button class="b sm" id="vsNext" title="Enter">Sau ›</button></div>
         ${r.covered ? '<div class="note w" style="margin-top:4px">Node này nằm sát mép kịch bản nên đang bị panel che. Kéo panel sang bên hoặc bấm – để thu nhỏ.</div>' : ''}
-        ${r.contains ? sec('contains') : sec('set') + sec('use') + sec('route')}`
-        : `<div class="vsum warn">Không có node nào ${r.contains ? 'chứa chuỗi' : 'dùng biến'} "${esc(r.q)}"</div>
-           ${r.suggestions && r.suggestions.length ? `<div class="vsec">Có phải bạn tìm</div>
+        ${r.contains ? secContains() : sec('set') + sec('use') + sec('route')}`
+        : `<div class="vsum warn">${r.contains ? 'Không có node hay nhãn cạnh nào chứa chuỗi' : 'Không có node nào dùng biến'} "${esc(r.q)}"</div>
+           ${!r.contains && r.suggestions && r.suggestions.length ? `<div class="vsec">Có phải bạn tìm</div>
              ${r.suggestions.map((x) => `<div class="vrow" data-vsq="${esc(x.name)}"><span class="vid">#${esc(x.name)}</span><span class="muted">node ${esc(x.nodes.join(', '))}</span></div>`).join('')}` : ''}
            ${r.contains ? '' : '<div class="muted" style="margin-top:6px">Tìm theo tên API, mã lỗi hoặc câu chữ trên màn hình thì tích <b>Chứa chuỗi</b>.</div>'}`;
     } else {
@@ -1246,7 +1247,7 @@
     if (!body.querySelector('#sq') || !body.querySelector('#vsMain')) {
       body.innerHTML = `
         <div class="row" style="margin-bottom:4px">
-          <input class="f" id="sq" placeholder="Tên biến, vd MISSING_AMOUNT hoặc #PIN" value="${esc(q)}" style="flex:1" autocomplete="off" spellcheck="false">
+          <input class="f" id="sq" placeholder="${esc(vsPlaceholder())}" value="${esc(q)}" style="flex:1" autocomplete="off" spellcheck="false">
           <button class="b" id="vsClear" title="Tắt tìm (Esc)" aria-label="Tắt tìm">✕</button>
         </div>
         <div class="row" style="gap:14px">
@@ -1267,7 +1268,7 @@
         if (cur.hits.length) vsSend('go', { k: cur.cur + (e.shiftKey ? -1 : 1), avoid: panelRect() });
       };
       $('#vsClear').onclick = () => vsOff();
-      $('#vsContains').onchange = async (e) => { settings.vsContains = e.target.checked; await store.set(K_SETTINGS, settings); if (vs.text.trim()) vsSearch(vs.text); };
+      $('#vsContains').onchange = async (e) => { settings.vsContains = e.target.checked; $('#sq').placeholder = vsPlaceholder(); await store.set(K_SETTINGS, settings); if (vs.text.trim()) vsSearch(vs.text); };
       $('#vsDim').onchange = async (e) => { settings.vsDim = e.target.checked; await store.set(K_SETTINGS, settings); if (vs.text.trim()) vsSearch(vs.text); };
       $('#back').onclick = () => { view = { name: 'list' }; render(); };
     } else if ($('#sq').value !== q && shadow.activeElement !== $('#sq')) {
