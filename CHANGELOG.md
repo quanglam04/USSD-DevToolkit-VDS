@@ -1,5 +1,12 @@
 # Lịch sử phiên bản
 
+## 0.18.0 – 25/12/2026
+- **Sửa: Auto test báo "Không nhận được màn hình" trước khi API kịp trả về.** Thời gian chờ màn hình trước đây cố định 30s, nên API cần 60s mới có phản hồi (vd test nhánh `TIMEOUT`) bị báo lỗi sai.
+  - Thêm ô **Thời gian chờ màn hình tối đa (giây)** ở **⋯ → Cấu hình**, đặt riêng cho từng môi trường (5–600s). Nên đặt lớn hơn timeout API lâu nhất của kịch bản.
+  - Mặc định tăng từ 30s lên **90s**. Cấu hình cũ chưa có ô này cũng dùng 90s.
+  - Lời báo khi hết thời gian chờ ghi rõ ngưỡng đang dùng và chỗ để tăng.
+- **Bộ đếm khi đang chờ**: thanh chạy và màn Kết quả hiện *đang chờ màn hình 35s / 90s*, để biết tiện ích vẫn đang đợi chứ không bị treo.
+
 ## 0.17.0 – 24/12/2026
 - **Soát lỗi: danh sách gom theo nhóm**, bấm tên nhóm để thu gọn / mở:
   - Node gọi API (HTTP / HTTP_MENU / MENU)
