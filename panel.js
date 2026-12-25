@@ -10,7 +10,7 @@
   const K_COMPARE = 'ussdAutoTest.compare';
   // Số version đọc thẳng từ manifest.json để header luôn đúng bản đang cài
   const APP_VERSION = (() => { try { return chrome.runtime.getManifest().version; } catch (e) { return ''; } })();
-  const RESP_TIMEOUT_MS = 30000;
+  const WAIT_SEC = 90; // chờ màn hình trả về tối đa (giây), mặc định; đổi được ở Cấu hình theo môi trường
   const KEY_DELAY_MS = 40;
   const GLOBAL_BAD = ['System is under maintenance', 'Timeout Error', 'Muda umekwisha'];
   const HOST = location.host;
@@ -118,6 +118,15 @@
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+  // Bộ đếm "đang chờ 35s / 90s" trên thanh chạy và màn Kết quả: chỉ đổi chữ, không vẽ lại cả panel
+  let waitTicker = null;
+  const waitLabel = () => `đang chờ màn hình ${Math.floor((Date.now() - lastSentAt) / 1000)}s / ${limits().waitSec}s`;
+  function startWaitTicker() {
+    stopWaitTicker();
+    waitTicker = setInterval(() => shadow.querySelectorAll('[data-wait]').forEach((el) => { el.textContent = waitLabel(); }), 1000);
+  }
+  function stopWaitTicker() { clearInterval(waitTicker); waitTicker = null; shadow.querySelectorAll('[data-wait]').forEach((el) => { el.textContent = ''; }); }
+
   let lastSentAt = 0;
   async function typeAndSend(emu, input) {
     if (!emu.dial) throw new Error('Không tìm thấy ô nhập phím trên Emulator');
@@ -132,10 +141,11 @@
     if (emu.dial.value !== input) setValue(emu.dial, input);
     await sleep(limits().keyDelay); // nghỉ sau khi nhập xong rồi mới bấm Send
     if (abortRun) return ABORTED;
-    const wait = waitScreen(RESP_TIMEOUT_MS, emu.screen);
+    const wait = waitScreen(limits().waitSec * 1000, emu.screen);
     lastSentAt = Date.now(); // tính thời gian phản hồi từ lúc bấm Send, không tính thời gian gõ phím
+    startWaitTicker();
     emu.send.click();
-    return wait;
+    return wait.finally(stopWaitTicker);
   }
 
   // ---------- Cấu hình (biến theo từng môi trường) ----------
@@ -254,7 +264,7 @@
   // ---------- Chạy ----------
   let settings = { continueOnFail: false, recordNumbers: true, collapsed: {}, limits: {} };
   // Ngưỡng theo môi trường: thời gian phản hồi (giây) và số ký tự tối đa mỗi màn hình
-  const limits = () => ({ slowSec: 5, maxChars: 182, keyDelay: KEY_DELAY_MS, ...(settings.limits[HOST] || {}) });
+  const limits = () => ({ slowSec: 5, maxChars: 182, keyDelay: KEY_DELAY_MS, waitSec: WAIT_SEC, ...(settings.limits[HOST] || {}) });
   let abortRun = false;
 
   async function runCase(tc, onStep) {
@@ -276,7 +286,7 @@
       if (abortRun || s === ABORTED) throw new Error('Đã dừng chạy.');
       const actual = s ? s.text : null;
       const r = actual === null
-        ? { ok: false, note: `Không nhận được màn hình sau ${RESP_TIMEOUT_MS / 1000}s (đã nghe ${wsFrames} frame WebSocket${wsFrames ? '' : ' – hãy F5 trang sau khi cài/reload extension'})` }
+        ? { ok: false, note: `Không nhận được màn hình sau ${limits().waitSec}s (đã nghe ${wsFrames} frame WebSocket${wsFrames ? '' : ' – hãy F5 trang sau khi cài/reload extension'}). Nếu API cần lâu hơn, tăng "Thời gian chờ màn hình tối đa" ở ⋯ → Cấu hình.` }
         : check(step, actual);
       const ms = respMs;
       const L = limits();
@@ -305,7 +315,7 @@
     const emu = emulator();
     if (!emu || !emu.send.contains(ev.target)) return;
     const input = maskWithVars(emu.dial ? emu.dial.value : '');
-    waitScreen(RESP_TIMEOUT_MS, emu.screen).then((s) => {
+    waitScreen(limits().waitSec * 1000, emu.screen).then((s) => {
       if (!recording) return;
       const raw = s ? s.text : '';
       recording.steps.push({ input, expect: settings.recordNumbers ? numbersToPH(raw) : raw, mode: 'equals' });
@@ -841,7 +851,7 @@
     const nPassAll = lastRuns.filter((r) => r.passed).length;
     const nFailAll = lastRuns.filter((r) => r.done && !r.passed && !r.stopped).length;
     const runbar = running
-      ? `<div class="runbar"><b>Đang chạy ${Math.min(runInfo.doneCount + 1, runInfo.total)}/${runInfo.total}…</b>
+      ? `<div class="runbar"><b>Đang chạy ${Math.min(runInfo.doneCount + 1, runInfo.total)}/${runInfo.total}…</b><span class="muted" data-wait>${waitTicker ? waitLabel() : ''}</span>
            <span class="st pass">${nPassAll} PASS</span><span class="st fail">${nFailAll} FAIL</span>
            <button class="b sm" id="viewRun" style="margin-left:auto">Xem tiến trình</button><button class="b sm r" id="stopList">Dừng</button></div>`
       : (lastRuns.length && lastRuns.every((r) => r.done) && !runbarDismissed
@@ -1133,6 +1143,7 @@
                 <div class="muted">Thực tế:</div><pre>${actualHtml(r)}</pre>
               </div>` : ''}
             </div>`).join('')}
+          ${!run.done && waitTicker && runInfo && runInfo.currentId === run.caseId ? `<div class="res"><div class="rh"><b>Bước ${run.results.length + 1}</b><span class="muted" data-wait>${waitLabel()}</span></div></div>` : ''}
           ${run.done && !run.passed && !run.stopped && run.results.length ? `<div class="row" style="margin:8px 0 0"><button class="b p" data-bug="${ri}">Copy bug</button></div>` : ''}
         </div>`).join('')}`;
     body.querySelectorAll('[data-stop]').forEach((a) => a.addEventListener('click', (e) => e.stopPropagation()));
@@ -1170,9 +1181,10 @@
         </div>
         <div class="row" style="gap:12px">
           <div style="flex:1;min-width:160px"><label>Độ trễ khi nhập (ms)</label><input class="f" id="limKey" type="number" min="0" step="50" value="${esc(lim.keyDelay)}" placeholder="${KEY_DELAY_MS}"></div>
-          <div style="flex:1;min-width:160px"></div>
+          <div style="flex:1;min-width:160px"><label>Thời gian chờ màn hình tối đa (giây)</label><input class="f" id="limWait" type="number" min="5" max="600" step="5" value="${esc(lim.waitSec)}" placeholder="${WAIT_SEC}"></div>
         </div>
-        <div class="muted" style="margin-bottom:6px">Thời gian chờ giữa mỗi phím được gõ và trước khi bấm Send. Để trống = mặc định ${KEY_DELAY_MS} ms. Tăng lên (vd 300) để nhìn rõ từng phím.</div>
+        <div class="muted" style="margin-bottom:6px"><b>Độ trễ khi nhập</b>: thời gian chờ giữa mỗi phím được gõ và trước khi bấm Send. Để trống = mặc định ${KEY_DELAY_MS} ms. Tăng lên (vd 300) để nhìn rõ từng phím.<br>
+          <b>Thời gian chờ màn hình</b>: quá thời gian này mà chưa có màn hình trả về thì bước bị báo lỗi. Đặt lớn hơn timeout API lâu nhất của kịch bản (vd API timeout 60s thì đặt 90s). Để trống = mặc định ${WAIT_SEC}s.</div>
         <label>Biến</label>
         <table class="v">
           <tr class="muted"><td>Tên</td><td>Giá trị</td><td>Ẩn</td><td></td></tr>
@@ -1191,6 +1203,7 @@
         lim.slowSec = Math.max(1, parseFloat($('#limSlow').value) || 5);
         lim.maxChars = Math.max(20, parseInt($('#limChars').value, 10) || 182);
         const kd = parseInt($('#limKey').value, 10); lim.keyDelay = Number.isFinite(kd) && kd >= 0 ? kd : KEY_DELAY_MS;
+        const ws = parseInt($('#limWait').value, 10); lim.waitSec = Number.isFinite(ws) && ws > 0 ? Math.min(600, Math.max(5, ws)) : WAIT_SEC;
         syncRows();
       };
       const syncRows = () => rows.forEach((v, i) => {
@@ -1210,7 +1223,7 @@
         sync();
         allVars[HOST] = rows.filter((v) => /^[A-Z][A-Z0-9_]*$/.test(v.name));
         await store.set(K_VARS, allVars);
-        settings.limits[HOST] = { slowSec: lim.slowSec, maxChars: lim.maxChars, keyDelay: lim.keyDelay };
+        settings.limits[HOST] = { slowSec: lim.slowSec, maxChars: lim.maxChars, keyDelay: lim.keyDelay, waitSec: lim.waitSec };
         await store.set(K_SETTINGS, settings);
         view = { name: 'list' }; render(); toast(`Đã lưu cấu hình cho ${HOST}.`);
       };
@@ -1244,6 +1257,7 @@
     vars: ['Cấu hình', [
       'Mỗi môi trường một bảng biến dùng chung cho mọi case. <b>MSISDN</b> tự điền vào Emulator trước mỗi case; <b>PIN</b> và biến khác dùng trong bước bằng <code>#PIN</code>, <code>#TÊN</code>.',
       'Biến <b>Ẩn</b> (vd PIN) hiện dạng ***; khi Record, PIN gõ tay tự đổi thành <code>#PIN</code>.',
+      '<b>Thời gian chờ màn hình tối đa</b> (mặc định ' + WAIT_SEC + 's): đặt lớn hơn timeout API lâu nhất của kịch bản, nhất là khi test nhánh <code>TIMEOUT</code>. Đang chờ thì thanh chạy hiện <i>đang chờ màn hình 35s / 90s</i>.',
       'Bấm <b>Lưu</b> ở thanh dưới để áp dụng.',
     ]],
     sample: ['Mẫu test case', [
